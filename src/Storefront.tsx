@@ -1,4 +1,3 @@
-import React from "react";
 import { useState, useEffect, useRef } from "react";
 import { ChevronRight, ChevronLeft, Image as ImageIcon, Search, ShoppingBag, User, ArrowRight, Shirt, Recycle, ShieldCheck, Truck, SlidersHorizontal } from "lucide-react";
 import { AUTH_URL, Lightbox, REST_URL, SHOP_CATEGORIES, SUPABASE_ANON_KEY, apiRequest, apparelMeasureParts, authRequest, checkoutIsOpen, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";

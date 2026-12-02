@@ -1,4 +1,3 @@
-import React from "react";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, TrendingUp, Clock, Image as ImageIcon, X, Loader2, Search, Download, Star, Tag, Receipt, ShoppingBag, Percent, DollarSign, Eye, MessageCircle, Users, Link2 } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
