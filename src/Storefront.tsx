@@ -1307,6 +1307,9 @@ function ShopperPages({ page, slug, C, serif, shopper, open, checkoutOpen, bag, 
   return shopper ? account : <ShopperLogin ui={ui} go={go} onSession={onSession} note={note} />;
 }
 
+// how many pieces the shop shows before "Load more"
+const PAGE_SIZE = 24;
+
 export function PublicStorefront({ slug }) {
   const [state, setState] = useState("loading"); // loading | ready | not-found | error
   const [store, setStore] = useState({ whatsapp: "", banner: "", intro: "", logo: "", sale: null, banners: [], announcement: "", faq: [] });
@@ -1318,6 +1321,7 @@ export function PublicStorefront({ slug }) {
   const [fSizes, setFSizes] = useState([]);
   const [fBrand, setFBrand] = useState("");
   const [fColour, setFColour] = useState("");
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [fPrice, setFPrice] = useState("");
   const [showFilters, setShowFilters] = useState(false);
   const touchX = useRef(null);
@@ -1527,6 +1531,8 @@ export function PublicStorefront({ slug }) {
   if (sort === "price-asc") shown = [...shown].sort((a, b) => saleFor(a, saleCtx).price - saleFor(b, saleCtx).price);
   if (sort === "price-desc") shown = [...shown].sort((a, b) => saleFor(b, saleCtx).price - saleFor(a, saleCtx).price);
   shown = [...shown.filter((i) => i.status !== "sold"), ...shown.filter((i) => i.status === "sold")];
+  // start again from the first page whenever the list changes
+  useEffect(() => { setVisibleCount(PAGE_SIZE); }, [shown.length, sort, fColour]);
 
   const selected = itemId ? storeItems.find((i) => String(i.id) === String(itemId)) : null;
   const selectedPhotos = (selected && selected.photos) || [];
@@ -1904,7 +1910,14 @@ export function PublicStorefront({ slug }) {
                 {(activeFilters > 0 || q || categoryFilter !== "all") && <button onClick={() => { clearFilters(); setSearch(""); setCategoryFilter("all"); }} className="text-[11px] font-semibold tracking-[0.14em] uppercase px-5 py-3" style={{ border: `1px solid ${C.ink}`, borderRadius: 3 }}>Clear all</button>}
               </div>
             )}
-            {shown.length > 0 && <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-8">{shown.map(renderCard)}</div>}
+            {shown.length > 0 && <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-8">{shown.slice(0, visibleCount).map(renderCard)}</div>}
+            {shown.length > visibleCount && (
+              <div className="mt-8 flex justify-center">
+                <button type="button" data-load-more="" onClick={() => setVisibleCount((n) => n + PAGE_SIZE)} className="text-[11px] font-semibold tracking-[0.14em] uppercase px-6 py-3 border" style={{ borderColor: C.ink, color: C.ink, borderRadius: 3 }}>
+                  Load more ({shown.length - visibleCount} left)
+                </button>
+              </div>
+            )}
           </section>
         </main>
       )}
