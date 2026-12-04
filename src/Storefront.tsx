@@ -1618,7 +1618,7 @@ export function PublicStorefront({ slug }) {
         className="block w-full" style={{ color: "inherit", textDecoration: "none" }}>
         <div className="relative overflow-hidden w-full" style={{ background: C.tile, aspectRatio: "1 / 1", border: `1px solid ${C.line}`, borderRadius: 6 }}>
           {item.photos && item.photos[0] ? (
-            <ShopPhoto src={thumbUrl(item.photos[0])} fallback={item.photos[0]} alt={productTitle(item)} eager style={{ objectPosition: "center", opacity: sold || reserved ? 0.55 : 1 }} />
+            <ShopPhoto src={thumbUrl(item.photos[0])} fallback={item.photos[0]} alt={productTitle(item)} eager className="absolute inset-0 w-full h-full object-contain" style={{ objectPosition: "center", opacity: sold || reserved ? 0.55 : 1 }} />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center"><ImageIcon size={22} style={{ color: C.muted }} /></div>
           )}
