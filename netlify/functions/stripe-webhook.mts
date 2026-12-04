@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 
 function verifyStripeSignature(payload: string, sigHeader: string, secret: string): boolean {
+  if (!secret) return false; // an empty secret would let anyone forge a valid signature
   const parts = Object.fromEntries(sigHeader.split(",").map((p) => p.split("=")));
   if (!parts.t || !parts.v1) return false;
+  if (Math.abs(Date.now() / 1000 - Number(parts.t)) > 300) return false; // reject replayed old events
   const signedPayload = `${parts.t}.${payload}`;
   const expected = crypto.createHmac("sha256", secret).update(signedPayload, "utf8").digest("hex");
   try {

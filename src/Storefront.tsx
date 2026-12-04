@@ -902,10 +902,16 @@ function ShopperAccount({ ui, shopper, onSession, onSignOut, note, checkoutOpen,
 // Storefront photo: a soft tile shows first and the picture fades in once it has arrived, so a slow photo never looks like it is painting top to bottom
 function ShopPhoto({ src, alt = "", eager = false, className = "absolute inset-0 w-full h-full object-cover", style }) {
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => { setLoaded(false); }, [src]);
+  const imgRef = useRef(null);
+  // a cached photo can finish loading before React attaches onLoad, so also check the element itself.
+  // A photo that fails to load is left invisible instead of showing a broken-image icon.
+  useEffect(() => {
+    const el = imgRef.current;
+    setLoaded(!!(el && el.complete && el.naturalWidth > 0));
+  }, [src]);
   const finalOpacity = style && style.opacity != null ? style.opacity : 1;
   return (
-    <img src={src} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" onLoad={() => setLoaded(true)} className={className}
+    <img ref={imgRef} src={src} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" onLoad={() => setLoaded(true)} className={className}
       style={{ ...(style || {}), opacity: loaded ? finalOpacity : 0, transition: "opacity 300ms ease-out" }} />
   );
 }
@@ -1747,7 +1753,7 @@ export function PublicStorefront({ slug }) {
                   return (
                     <button key={cat} data-shop-category={cat} onClick={() => pickCategory(cat)} aria-label={`Shop ${shopCategoryLabel(cat)}`}
                       className="relative overflow-hidden text-left" style={{ aspectRatio: "1 / 1.05", background: C.tile, border: `1px solid ${C.line}`, borderRadius: 6 }}>
-                      {sample && <ShopPhoto src={sample.photos[0]} />}
+                      {sample ? <ShopPhoto src={sample.photos[0]} /> : <span className="absolute inset-0 flex items-center justify-center text-4xl" style={{ ...serif, color: C.muted, opacity: 0.35, paddingBottom: 28 }} aria-hidden="true">{shopCategoryLabel(cat).charAt(0)}</span>}
                       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-3 py-2.5" style={{ background: "rgba(12,12,12,0.8)" }}>
                         <span className="text-[11px] font-semibold tracking-[0.1em] uppercase truncate">{shopCategoryLabel(cat)}</span>
                         <ArrowRight size={12} className="shrink-0" />
@@ -1761,9 +1767,11 @@ export function PublicStorefront({ slug }) {
 
           {!isFiltering && (
             <section className="max-w-3xl mx-auto px-6 pb-14 text-center">
-              <p className="text-lg sm:text-xl leading-relaxed font-light mb-7">
-                {store.intro || "Hand-picked second-hand pieces. Once they're gone, they're gone."}
-              </p>
+              {slides.length > 0 && (
+                <p className="text-lg sm:text-xl leading-relaxed font-light mb-7">
+                  {store.intro || "Hand-picked second-hand pieces. Once they're gone, they're gone."}
+                </p>
+              )}
               {waDigits && (
                 <a href={waLink(null)} onClick={() => track("whatsapp", null)} target="_blank" rel="noreferrer" className="inline-block text-[11px] font-semibold tracking-[0.16em] uppercase px-7 py-3.5" style={{ border: `1px solid ${C.ink}`, borderRadius: 3 }}>
                   Enquire on WhatsApp
