@@ -900,14 +900,22 @@ function ShopperAccount({ ui, shopper, onSession, onSignOut, note, checkoutOpen,
 }
 
 // Storefront photo: a soft tile shows first and the picture fades in once it has arrived, so a slow photo never looks like it is painting top to bottom
-function ShopPhoto({ src, alt = "", eager = false, className = "absolute inset-0 w-full h-full object-cover", style }) {
+// If the small copy (src) is missing, it falls back to the full photo (fallback)
+function ShopPhoto({ src, alt = "", eager = false, className = "absolute inset-0 w-full h-full object-cover", style, fallback }) {
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => { setLoaded(false); }, [src]);
+  const [current, setCurrent] = useState(src);
+  useEffect(() => { setLoaded(false); setCurrent(src); }, [src]);
   const finalOpacity = style && style.opacity != null ? style.opacity : 1;
   return (
-    <img src={src} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" onLoad={() => setLoaded(true)} className={className}
+    <img src={current} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" onLoad={() => setLoaded(true)}
+      onError={() => { if (fallback && current !== fallback) setCurrent(fallback); }} className={className}
       style={{ ...(style || {}), opacity: loaded ? finalOpacity : 0, transition: "opacity 300ms ease-out" }} />
   );
+}
+
+// the small copy of a product photo made by scripts/make-thumbs.mjs, e.g. 1795711969455_0.jpg -> 1795711969455_0_thumb.jpg
+function thumbUrl(url) {
+  return url ? url.replace(/\.(jpe?g|png)$/i, "_thumb.jpg") : url;
 }
 
 function ShopperThumb({ ui, src, size }) {
@@ -1610,7 +1618,7 @@ export function PublicStorefront({ slug }) {
         className="block w-full" style={{ color: "inherit", textDecoration: "none" }}>
         <div className="relative overflow-hidden w-full" style={{ background: C.tile, aspectRatio: "1 / 1", border: `1px solid ${C.line}`, borderRadius: 6 }}>
           {item.photos && item.photos[0] ? (
-            <ShopPhoto src={item.photos[0]} alt={productTitle(item)} eager style={{ objectPosition: "center", opacity: sold || reserved ? 0.55 : 1 }} />
+            <ShopPhoto src={thumbUrl(item.photos[0])} fallback={item.photos[0]} alt={productTitle(item)} eager style={{ objectPosition: "center", opacity: sold || reserved ? 0.55 : 1 }} />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center"><ImageIcon size={22} style={{ color: C.muted }} /></div>
           )}
