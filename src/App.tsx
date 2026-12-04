@@ -75,12 +75,15 @@ function itemToRow(item, userId) {
   };
 }
 
+// where a sale was made, for the platform breakdown in analytics
+const SALE_PLATFORMS = ["Threads", "Carousell", "Depop", "Grailed", "Shopee", "Facebook Marketplace", "Website", "In person", "Other"];
+
 function rowToTxn(row) {
-  return { id: row.id, timestamp: row.occurred_at, method: row.method, subtotal: row.subtotal, discount: row.discount, total: row.total, postage: Number(row.postage || 0), lines: row.lines || [], customerId: row.customer_id || null, trackingNo: row.tracking_no || "", shippedAt: row.shipped_at || null, deliveredAt: row.delivered_at || null, courier: row.courier || "", extraPaid: Number(row.extra_paid || 0), postageBy: row.postage_by === "me" ? "me" : "customer", postageCost: row.postage_cost == null ? null : Number(row.postage_cost) };
+  return { id: row.id, timestamp: row.occurred_at, method: row.method, subtotal: row.subtotal, discount: row.discount, total: row.total, postage: Number(row.postage || 0), lines: row.lines || [], customerId: row.customer_id || null, trackingNo: row.tracking_no || "", shippedAt: row.shipped_at || null, deliveredAt: row.delivered_at || null, courier: row.courier || "", extraPaid: Number(row.extra_paid || 0), postageBy: row.postage_by === "me" ? "me" : "customer", postageCost: row.postage_cost == null ? null : Number(row.postage_cost), platform: row.platform || "" };
 }
 
 function txnToRow(txn, userId) {
-  return { user_id: userId, occurred_at: txn.timestamp, method: txn.method, subtotal: txn.subtotal, discount: txn.discount, total: txn.total, postage: Number(txn.postage || 0), extra_paid: Number(txn.extraPaid || 0), lines: txn.lines, customer_id: txn.customerId || null, postage_by: txn.postageBy === "me" ? "me" : "customer" };
+  return { user_id: userId, occurred_at: txn.timestamp, method: txn.method, subtotal: txn.subtotal, discount: txn.discount, total: txn.total, postage: Number(txn.postage || 0), extra_paid: Number(txn.extraPaid || 0), lines: txn.lines, customer_id: txn.customerId || null, postage_by: txn.postageBy === "me" ? "me" : "customer", platform: txn.platform || null };
 }
 
 function describeSkuItems(list) {
@@ -2822,6 +2825,7 @@ export default function App() {
   const [skuSearch, setSkuSearch] = useState("");
   const [cart, setCart] = useState([]);
   const [payMethod, setPayMethod] = useState("Cash");
+  const [salePlatform, setSalePlatform] = useState("");
   const [postage, setPostage] = useState("");
   const [postageBy, setPostageBy] = useState("customer");
   const [orderDiscount, setOrderDiscount] = useState("");
@@ -3372,7 +3376,7 @@ export default function App() {
     try {
       const customerId = salePhone ? await ensureCustomer(salePhone, saleCustomer.name) : null;
       const txnRow = txnToRow({
-        timestamp: new Date().toISOString(), method: payMethod, total: cartTotal, subtotal: cartSubtotal, discount: cartDiscount, postage: effectivePostage, extraPaid, postageBy: effectivePostage > 0 ? postageBy : "customer", customerId,
+        timestamp: new Date().toISOString(), method: payMethod, total: cartTotal, subtotal: cartSubtotal, discount: cartDiscount, postage: effectivePostage, extraPaid, postageBy: effectivePostage > 0 ? postageBy : "customer", customerId, platform: salePlatform,
         lines: cartLines.map((l) => ({ title: productTitle(l), sku: l.sku, price: l.price, cost: Number(l.cost || 0), discount: Math.round((l.discount + l.orderShare) * 100) / 100, finalPrice: l.finalPrice })),
       }, session.user.id);
       await apiRequest(`/items?id=in.(${soldIds.join(",")})`, { method: "PATCH", body: JSON.stringify({ status: "sold", sold_on: soldOn }) }, session, updateSession);
@@ -3386,6 +3390,7 @@ export default function App() {
       setPostageBy("customer");
       setOrderDiscount("");
       setSaleCustomer({ name: "", phone: "" });
+      setSalePlatform("");
     } catch (e) {
       setSaveError(true);
     }
@@ -4433,6 +4438,11 @@ export default function App() {
                     )}
                     <p className="text-[11px] mt-1.5" style={{ color: "#75726C" }}>Saved so you can send tracking in one tap later.</p>
                   </div>
+
+                  <Select label="Bought from (platform)" value={salePlatform} onChange={(e) => setSalePlatform(e.target.value)}>
+                    <option value="">Not set</option>
+                    {SALE_PLATFORMS.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </Select>
 
                   <Select label="Payment method" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
                     <option>Cash</option><option>Bank Transfer</option><option>Online</option>
