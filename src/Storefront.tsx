@@ -903,16 +903,25 @@ function ShopperAccount({ ui, shopper, onSession, onSignOut, note, checkoutOpen,
 // small: show the small copy of the photo, and quietly switch to the full photo if that copy is missing
 // eager: on-screen straight away (first row), so it loads first instead of waiting its turn
 function ShopPhoto({ src, alt = "", eager = false, small = false, className = "absolute inset-0 w-full h-full object-cover", style }) {
-  const [loaded, setLoaded] = useState(false);
-  const [useFull, setUseFull] = useState(false);
-  useEffect(() => { setLoaded(false); setUseFull(false); }, [src]);
+  // State remembers WHICH address finished loading (not just true/false), so a new photo starts hidden
+  // without a reset effect. A reset effect breaks cached photos: they finish loading before the effect
+  // runs, the effect hides them again, and no second load signal ever comes.
+  const imgRef = useRef(null);
+  const [loadedSrc, setLoadedSrc] = useState(null);
+  const [fullFor, setFullFor] = useState(null); // the photo whose small copy is missing
   const smallSrc = small ? smallPhoto(src) : src;
-  const shown = useFull ? src : smallSrc;
+  const shown = fullFor === src ? src : smallSrc;
+  const onFail = () => { if (shown !== src) setFullFor(src); };
+  // a photo already in the phone's memory can be finished before React listens, so also ask the image itself
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) setLoadedSrc(shown);
+  }, [shown]);
   const finalOpacity = style && style.opacity != null ? style.opacity : 1;
   return (
-    <img src={shown} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async"
-      onLoad={() => setLoaded(true)} onError={() => { if (!useFull && smallSrc !== src) setUseFull(true); }} className={className}
-      style={{ ...(style || {}), opacity: loaded ? finalOpacity : 0, transition: "opacity 300ms ease-out" }} />
+    <img ref={imgRef} src={shown} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async"
+      onLoad={() => setLoadedSrc(shown)} onError={onFail} className={className}
+      style={{ ...(style || {}), opacity: loadedSrc === shown ? finalOpacity : 0, transition: "opacity 300ms ease-out" }} />
   );
 }
 
