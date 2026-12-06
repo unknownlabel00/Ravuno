@@ -2,7 +2,7 @@ import React from "react";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, TrendingUp, Clock, Image as ImageIcon, X, Loader2, Search, Download, Star, Tag, Receipt, ShoppingBag, Percent, DollarSign, Eye, MessageCircle, Users, Link2 } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
-import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
+import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // RAVUNO Vault Ledger tokens — bg: #0B0B0C  surface: #17171A  hairline: #2A2A2F  brass: #C9A567  ivory: #F2F0EA  muted: #8C8A85
 // border: #2A2A2F  accent: #C9A567  destructive: #C9695E
@@ -44,7 +44,7 @@ async function logoToPng(source, { transparent = true, strength = "normal", maxW
   return { dataUrl: canvas.toDataURL("image/png"), result };
 }
 
-async function uploadPhotoToStorage(dataUrl, path, session) {
+async function uploadPhotoToStorage(dataUrl, path, session, cacheSeconds) {
   const blob = await (await fetch(dataUrl)).blob();
   // give up after 30 seconds so a stalled upload can't leave the screen spinning
   const ctrl = new AbortController();
@@ -53,7 +53,7 @@ async function uploadPhotoToStorage(dataUrl, path, session) {
   try {
     res = await fetch(`${STORAGE_URL}/object/product-photos/${path}`, {
       method: "POST",
-      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${session.access_token}`, "Content-Type": blob.type || "image/jpeg", "x-upsert": "true" },
+      headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${session.access_token}`, "Content-Type": blob.type || "image/jpeg", "x-upsert": "true", ...(cacheSeconds ? { "cache-control": `max-age=${cacheSeconds}` } : {}) },
       body: blob,
       signal: ctrl.signal,
     });
@@ -915,6 +915,23 @@ function compressImage(file, maxWidth = 500, quality = 0.7) {
     };
     reader.onerror = reject;
     reader.readAsDataURL(file);
+  });
+}
+
+// the shop grid's small copy of a photo: longest side SMALL_PHOTO_SIZE, same shape as the photo (never cropped or stretched)
+function makeSmallCopy(dataUrl, size = SMALL_PHOTO_SIZE, quality = 0.75) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, size / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = reject;
+    img.src = dataUrl;
   });
 }
 
@@ -3078,10 +3095,18 @@ export default function App() {
         const p = draft.photos[idx];
         if (!p.startsWith("data:")) { uploadedPhotos.push(p); continue; }
         let url = null;
+        const path = `${session.user.id}/${Date.now()}_${idx}.jpg`;
         for (let attempt = 0; attempt < 3 && !url; attempt++) {
-          try { url = await uploadPhotoToStorage(p, `${session.user.id}/${Date.now()}_${idx}.jpg`, session); } catch (err) { url = null; }
+          try { url = await uploadPhotoToStorage(p, path, session); } catch (err) { url = null; }
         }
         if (!url) throw new Error(`Photo ${idx + 1} didn't upload`);
+        // the shop grid shows a small copy saved next to the photo; if it can't be saved the shop just shows the full photo
+        try {
+          const small = await makeSmallCopy(p);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try { await uploadPhotoToStorage(small, path.replace(/\.jpg$/, SMALL_PHOTO_SUFFIX), session, 31536000); break; } catch (err) { /* try once more */ }
+          }
+        } catch (err) { /* not needed for the save */ }
         uploadedPhotos.push(url);
       }
       if (isEditing) {

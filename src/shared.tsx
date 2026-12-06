@@ -11,6 +11,19 @@ export const AUTH_URL = `${SUPABASE_URL}/auth/v1`;
 
 export const REST_URL = `${SUPABASE_URL}/rest/v1`;
 
+// ---------- Small photo copies ----------
+// The shop grid shows a small square copy of each product photo; the product page shows the full photo.
+// The copy sits next to the original as <name>_s480.jpg (max 480px, same shape as the original).
+// The dashboard makes it on every new upload; older photos got theirs from a one-off job.
+// Anything that isn't one of our product photos is returned unchanged, so it never points at a missing file.
+export const SMALL_PHOTO_SIZE = 480;
+export const SMALL_PHOTO_SUFFIX = "_s480.jpg";
+export function smallPhoto(url) {
+  return typeof url === "string" && url.includes("/storage/v1/object/public/product-photos/") && /\.(jpe?g|png)$/i.test(url)
+    ? url.replace(/\.(jpe?g|png)$/i, SMALL_PHOTO_SUFFIX)
+    : url;
+}
+
 export const SESSION_KEY = "ravuno_session";
 
 export function loadStoredSession() {

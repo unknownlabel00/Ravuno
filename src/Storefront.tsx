@@ -1,7 +1,7 @@
 import React from "react";
 import { useState, useEffect, useRef } from "react";
 import { ChevronRight, ChevronLeft, Image as ImageIcon, Search, ShoppingBag, User, ArrowRight, Shirt, Recycle, ShieldCheck, Truck, SlidersHorizontal } from "lucide-react";
-import { AUTH_URL, Lightbox, REST_URL, SHOP_CATEGORIES, SUPABASE_ANON_KEY, apiRequest, apparelMeasureParts, authRequest, checkoutIsOpen, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
+import { AUTH_URL, Lightbox, REST_URL, SHOP_CATEGORIES, SUPABASE_ANON_KEY, apiRequest, apparelMeasureParts, authRequest, checkoutIsOpen, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, signInRequest, signOutRequest, smallPhoto, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // customers (shoppers) get their own session slot, so a customer login can never overwrite or become an admin login
 const SHOPPER_SESSION_KEY = "ravuno_shopper_session";
@@ -900,12 +900,18 @@ function ShopperAccount({ ui, shopper, onSession, onSignOut, note, checkoutOpen,
 }
 
 // Storefront photo: a soft tile shows first and the picture fades in once it has arrived, so a slow photo never looks like it is painting top to bottom
-function ShopPhoto({ src, alt = "", eager = false, className = "absolute inset-0 w-full h-full object-cover", style }) {
+// small: show the small copy of the photo, and quietly switch to the full photo if that copy is missing
+// eager: on-screen straight away (first row), so it loads first instead of waiting its turn
+function ShopPhoto({ src, alt = "", eager = false, small = false, className = "absolute inset-0 w-full h-full object-cover", style }) {
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => { setLoaded(false); }, [src]);
+  const [useFull, setUseFull] = useState(false);
+  useEffect(() => { setLoaded(false); setUseFull(false); }, [src]);
+  const smallSrc = small ? smallPhoto(src) : src;
+  const shown = useFull ? src : smallSrc;
   const finalOpacity = style && style.opacity != null ? style.opacity : 1;
   return (
-    <img src={src} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async" onLoad={() => setLoaded(true)} className={className}
+    <img src={shown} alt={alt} loading={eager ? "eager" : "lazy"} decoding="async"
+      onLoad={() => setLoaded(true)} onError={() => { if (!useFull && smallSrc !== src) setUseFull(true); }} className={className}
       style={{ ...(style || {}), opacity: loaded ? finalOpacity : 0, transition: "opacity 300ms ease-out" }} />
   );
 }
@@ -913,7 +919,7 @@ function ShopPhoto({ src, alt = "", eager = false, className = "absolute inset-0
 function ShopperThumb({ ui, src, size }) {
   return (
     <div className="relative shrink-0 overflow-hidden" style={{ width: size, height: size, background: ui.C.tile }}>
-      {src ? <ShopPhoto src={src} /> : null}
+      {src ? <ShopPhoto src={src} small /> : null}
     </div>
   );
 }
@@ -1531,8 +1537,10 @@ export function PublicStorefront({ slug }) {
   if (sort === "price-asc") shown = [...shown].sort((a, b) => saleFor(a, saleCtx).price - saleFor(b, saleCtx).price);
   if (sort === "price-desc") shown = [...shown].sort((a, b) => saleFor(b, saleCtx).price - saleFor(a, saleCtx).price);
   shown = [...shown.filter((i) => i.status !== "sold"), ...shown.filter((i) => i.status === "sold")];
-  // start again from the first page whenever the list changes
-  useEffect(() => { setVisibleCount(PAGE_SIZE); }, [shown.length, sort, fColour]);
+  // start again from the first page whenever the shopper changes the search, category, sort or filters
+  // (not when the list first loads, so a quick "Load more" tap is never undone)
+  const listKey = [q, categoryFilter, sort, fSizes.join("|"), fBrand, fColour, fPrice].join("~");
+  useEffect(() => { setVisibleCount(PAGE_SIZE); }, [listKey]);
 
   const selected = itemId ? storeItems.find((i) => String(i.id) === String(itemId)) : null;
   const selectedPhotos = (selected && selected.photos) || [];
@@ -1600,7 +1608,9 @@ export function PublicStorefront({ slug }) {
   const C = { bg: "#0C0C0C", ink: "#F2F0EA", muted: "#9C988F", line: "#2B2B2B", tile: "#171717", panel: "#141414", red: "#E8694F" };
   const serif = { fontFamily: "'Barlow Condensed', 'Inter', sans-serif", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.02em" };
 
-  const renderCard = (item) => {
+  // idx comes from .map(renderCard): the first row of a grid loads first
+  const renderCard = (item, idx) => {
+    const firstRow = typeof idx === "number" && idx < 4;
     const sold = item.status === "sold";
     const reserved = !sold && isReserved(item);
     const sale = sold ? null : saleFor(item, saleCtx);
@@ -1610,7 +1620,7 @@ export function PublicStorefront({ slug }) {
         className="block w-full" style={{ color: "inherit", textDecoration: "none" }}>
         <div className="relative overflow-hidden w-full" style={{ background: C.tile, aspectRatio: "1 / 1", border: `1px solid ${C.line}`, borderRadius: 6 }}>
           {item.photos && item.photos[0] ? (
-            <ShopPhoto src={item.photos[0]} alt={productTitle(item)} eager style={{ objectPosition: "center", opacity: sold || reserved ? 0.55 : 1 }} />
+            <ShopPhoto src={item.photos[0]} small alt={productTitle(item)} eager={firstRow} style={{ objectPosition: "center", opacity: sold || reserved ? 0.55 : 1 }} />
           ) : (
             <div className="absolute inset-0 flex items-center justify-center"><ImageIcon size={22} style={{ color: C.muted }} /></div>
           )}
@@ -1634,7 +1644,7 @@ export function PublicStorefront({ slug }) {
   const renderCollectionTile = (c) => (
     <a key={c.id} href={`#collection=${c.id}`} onClick={(e) => { e.preventDefault(); go(`#collection=${c.id}`); }} aria-label={c.title}
       className="relative overflow-hidden block w-full" style={{ display: "block", aspectRatio: "3 / 2", background: C.tile, color: "inherit", textDecoration: "none", border: `1px solid ${C.line}`, borderRadius: 6 }}>
-      {collectionCover(c) && <ShopPhoto src={collectionCover(c)} alt={c.title} />}
+      {collectionCover(c) && <ShopPhoto src={collectionCover(c)} small={!c.coverUrl} alt={c.title} />}
     </a>
   );
 
@@ -1753,7 +1763,7 @@ export function PublicStorefront({ slug }) {
                   return (
                     <button key={cat} data-shop-category={cat} onClick={() => pickCategory(cat)} aria-label={`Shop ${shopCategoryLabel(cat)}`}
                       className="relative overflow-hidden text-left" style={{ aspectRatio: "1 / 1.05", background: C.tile, border: `1px solid ${C.line}`, borderRadius: 6 }}>
-                      {sample && <ShopPhoto src={sample.photos[0]} />}
+                      {sample && <ShopPhoto src={sample.photos[0]} small eager />}
                       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-3 py-2.5" style={{ background: "rgba(12,12,12,0.8)" }}>
                         <span className="text-[11px] font-semibold tracking-[0.1em] uppercase truncate">{shopCategoryLabel(cat)}</span>
                         <ArrowRight size={12} className="shrink-0" />
@@ -1789,7 +1799,7 @@ export function PublicStorefront({ slug }) {
             <section className="max-w-7xl mx-auto px-5 pb-14">
               {sectionTitle("New arrivals")}
               <div className="flex gap-4 overflow-x-auto pb-2">
-                {newArrivals.map((item) => <div key={item.id} className="w-40 sm:w-56 shrink-0">{renderCard(item)}</div>)}
+                {newArrivals.map((item, i) => <div key={item.id} className="w-40 sm:w-56 shrink-0">{renderCard(item, i)}</div>)}
               </div>
             </section>
           )}
@@ -1814,7 +1824,7 @@ export function PublicStorefront({ slug }) {
                   : collections.length > 0 ? { title: "Collections", text: "Curated sets of pieces that go together.", cta: "View collections", on: () => go("#collections"), pic: available[5] } : null,
               ].filter(Boolean).map((t, i) => (
                 <div key={i} className="relative overflow-hidden flex flex-col justify-end p-6" style={{ minHeight: 170, background: C.tile, border: `1px solid ${C.line}`, borderRadius: 6 }}>
-                  {t.pic && t.pic.photos && t.pic.photos[0] && <ShopPhoto src={t.pic.photos[0]} style={{ opacity: 0.35 }} />}
+                  {t.pic && t.pic.photos && t.pic.photos[0] && <ShopPhoto src={t.pic.photos[0]} small style={{ opacity: 0.35 }} />}
                   <div className="absolute inset-0" style={{ background: "linear-gradient(to top, rgba(12,12,12,0.85), rgba(12,12,12,0.25))" }} />
                   <div className="relative">
                     <h3 className="text-3xl leading-none mb-1.5" style={serif}>{t.title}</h3>
@@ -1953,7 +1963,8 @@ export function PublicStorefront({ slug }) {
                     <div className="flex gap-2 mt-3 overflow-x-auto pb-1 max-w-full">
                       {selectedPhotos.map((p, idx) => (
                         <button key={idx} data-thumb={idx} aria-label={`Photo ${idx + 1}`} onClick={() => setPhotoIdx(idx)} className="shrink-0 overflow-hidden" style={{ width: 72, height: 72, border: `1px solid ${idx === photoIdx ? C.ink : C.line}`, opacity: idx === photoIdx ? 1 : 0.65, borderRadius: 4 }}>
-                          <img src={p} alt="" className="w-full h-full object-cover" />
+                          <img key={p} src={smallPhoto(p)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover"
+                            onError={(e) => { const el = e.currentTarget; if (!el.dataset.full) { el.dataset.full = "1"; el.src = p; } }} />
                         </button>
                       ))}
                     </div>
