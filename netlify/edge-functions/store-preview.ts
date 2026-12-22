@@ -61,7 +61,7 @@ export function buildHead(slug: string, store: any, logoUrl: string, item: any, 
     <meta property="og:description" content="${esc(description)}" />
     <meta property="og:url" content="${esc(url)}" />
     ${image ? `<meta property="og:image" content="${esc(image)}" /><meta property="og:image:alt" content="${esc(imageAlt)}" />${imageSize}<meta name="twitter:card" content="summary_large_image" />` : ""}
-    ${icon ? `<link rel="icon" type="image/png" href="${esc(icon)}" /><link rel="apple-touch-icon" href="${esc(icon)}" />` : ""}
+    ${icon ? `<link rel="icon" type="image/png" href="${esc(icon.replace("/icon.png", "/tab.png"))}" /><link rel="apple-touch-icon" href="${esc(icon)}" />` : ""}
     ${extra}`;
 }
 
