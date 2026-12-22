@@ -237,7 +237,7 @@ export function ProductPage({ item, C, serif, sale, reserved, inBag, bagMsg, che
             <section className="mt-10">
               <h2 className={h2} style={serif}>How buying works</h2>
               <ol data-how="" className="list-decimal pl-5 space-y-2 text-base">
-                <li>{checkoutOpen ? "Add it to your bag and check out." : "Message us on WhatsApp. The link to this piece is already in the message."}</li>
+                <li>{checkoutOpen ? "Add it to your bag and check out. No account needed." : "Message us on WhatsApp. The link to this piece is already in the message."}</li>
                 <li>{checkoutOpen && shipping && shipping.hold_hours ? `Pay by DuitNow within ${shipping.hold_hours} hours. We hold it for you until then.` : "Pay by DuitNow."}</li>
                 <li>We post it and send you the tracking number.</li>
               </ol>

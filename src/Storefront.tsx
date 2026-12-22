@@ -254,6 +254,24 @@ function validateCheckout(f) {
   return e;
 }
 
+// ---------- guest checkout: no account needed ----------
+// The bag is a list of piece ids on the shopper's own phone, and an order is opened with a private code instead of a login.
+const GUEST_BAG_KEY = "ravuno_guest_bag", GUEST_ORDERS_KEY = "ravuno_guest_orders";
+const guestMemory = {}; // stands in when the browser blocks storage
+function guestList(key) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : []; } catch (e) { return guestMemory[key] || []; }
+}
+function saveGuestList(key, list) {
+  guestMemory[key] = list;
+  try { localStorage.setItem(key, JSON.stringify(list)); } catch (e) { /* kept in memory for this visit */ }
+}
+async function guestRpc(name, args) {
+  const res = await fetch(`${REST_URL}/rpc/${name}`, { method: "POST", headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY }, body: JSON.stringify(args) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((data && data.message) || "Something went wrong. Please try again.");
+  return data;
+}
+
 // columns the public storefront is allowed to read — deliberately excludes cost and SKU
 const STOREFRONT_ITEM_COLUMNS = "id,user_id,title,category,item_type,brand,condition,colour,colour_condition,remark,price,status,attributes,custom_attributes,photos,show_on_storefront,featured,sale,reserved_until,created_at";
 
@@ -273,6 +291,7 @@ function parseStoreHash() {
   if (h === "#faq") return { page: "faq", item: null, collection: null };
   if ((m = h.match(/^#tags(?:=([a-z0-9-]+))?$/))) return { page: "tags", item: null, collection: null, tag: m[1] || "" };
   if (h === "#collections") return { page: "collections", item: null, collection: null };
+  if ((m = h.match(/^#track=([0-9a-f-]{36})$/i))) return { page: "order", item: null, collection: null, order: m[1], guest: true };
   if (["#login", "#signup", "#forgot", "#reset", "#account", "#bag", "#checkout"].includes(h)) return { page: h.slice(1), item: null, collection: null };
   if ((m = h.match(/^#order=([A-Za-z0-9-]+)/))) return { page: "order", item: null, collection: null, order: m[1] };
   return { page: "home", item: null, collection: null }; // includes #shop
@@ -523,10 +542,9 @@ function ShopperLogin({ ui, go, onSession, note, returnTo }) {
     catch (ex) { setErr(friendlyLoginError(ex.message)); }
     finally { setBusy(false); }
   }
-  let waiting = false;
-  try { waiting = !!sessionStorage.getItem("ravuno_pending_item"); } catch (e) {}
+  const waiting = guestList(GUEST_BAG_KEY).length > 0;
   return (
-    <ShopperShell ui={ui} page="login" title="Log in" intro={waiting ? "Log in or create an account, and we'll put your piece in your bag." : "Welcome back."}>
+    <ShopperShell ui={ui} page="login" title="Log in" intro={waiting ? "Welcome back. Your bag comes with you when you log in." : "Welcome back."}>
       {note && <p data-shopper-note="" className="text-sm mb-5" style={{ color: ui.C.ink }}>{note}</p>}
       <form onSubmit={submit} noValidate className="space-y-4">
         <ShopperField ui={ui} label="Email"><input name="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} style={ui.input} /></ShopperField>
@@ -538,7 +556,9 @@ function ShopperLogin({ ui, go, onSession, note, returnTo }) {
       <div className="mt-8 pt-6 border-t" style={{ borderColor: ui.C.line }}>
         <p className="text-sm mb-3" style={{ color: ui.C.muted }}>New here?</p>
         <a href="#signup" onClick={(e) => { e.preventDefault(); go("#signup"); }} className="block w-full text-center text-[11px] tracking-[0.18em] uppercase" style={{ border: `1px solid ${ui.C.ink}`, color: ui.C.ink, padding: "14px 0", textDecoration: "none" }}>Create an account</a>
+        {waiting && <p className="text-sm mt-5 text-center"><ShopperLink ui={ui} hash="#checkout" go={go}>Check out without an account</ShopperLink></p>}
       </div>
+      <GuestOrders ui={ui} go={go} />
     </ShopperShell>
   );
 }
@@ -971,12 +991,27 @@ function ShopperTotals({ ui, quote, fallbackSubtotal, shippingNote }) {
   );
 }
 
-function ShopperBag({ ui, shopper, bag, onReload, onRemove, onSession, go }) {
+// orders placed without an account on this phone
+function GuestOrders({ ui, go }) {
+  const list = guestList(GUEST_ORDERS_KEY).filter((o) => o && o.token && o.number);
+  if (!list.length) return null;
+  return (
+    <div data-guest-orders="" className="mt-10">
+      <p className="text-sm pb-2 border-b" style={{ color: ui.C.muted, borderColor: ui.C.line }}>Your orders on this device</p>
+      {list.map((o) => (
+        <a key={o.token} href={`#track=${o.token}`} onClick={(e) => { e.preventDefault(); go(`#track=${o.token}`); }} className="flex justify-between py-3.5 border-b text-base" style={{ borderColor: ui.C.line, color: ui.C.ink, textDecoration: "none" }}><span>{o.number}</span><span style={{ color: ui.C.muted }}>View</span></a>
+      ))}
+    </div>
+  );
+}
+
+function ShopperBag({ ui, shopper, bag, onReload, onRemove, onSession, onQuote, go }) {
   const [quote, setQuote] = useState(null);
   const [profileState, setProfileState] = useState(null); // null = not loaded yet
   useEffect(() => { onReload(); }, []);
   useEffect(() => {
     let on = true;
+    if (!shopper) { setProfileState(""); return; }
     (async () => {
       try { const rows = await apiRequest("/shopper_profiles?select=state", { method: "GET" }, shopper, onSession); if (on) setProfileState((rows && rows[0] && rows[0].state) || ""); }
       catch (e) { if (on) setProfileState(""); }
@@ -987,7 +1022,7 @@ function ShopperBag({ ui, shopper, bag, onReload, onRemove, onSession, go }) {
   useEffect(() => {
     if (profileState === null || !bag || bag.length === 0) return;
     let on = true;
-    apiRequest("/rpc/checkout_quote", { method: "POST", body: JSON.stringify({ p_state: profileState || null }) }, shopper, onSession).then((q) => { if (on) setQuote(q); }).catch(() => {});
+    onQuote(profileState || null).then((q) => { if (on) setQuote(q); }).catch(() => {});
     return () => { on = false; };
   }, [profileState, key]);
   if (!bag) return <ShopperShell ui={ui} page="bag" title="Your bag"><p className="text-sm" style={{ color: ui.C.muted }}>Loading…</p></ShopperShell>;
@@ -995,6 +1030,7 @@ function ShopperBag({ ui, shopper, bag, onReload, onRemove, onSession, go }) {
     return (
       <ShopperShell ui={ui} page="bag" title="Your bag" intro="Your bag is empty.">
         <ShopperLink ui={ui} hash="" go={go}>Continue shopping</ShopperLink>
+        {!shopper && <GuestOrders ui={ui} go={go} />}
       </ShopperShell>
     );
   }
@@ -1030,7 +1066,7 @@ function ShopperBag({ ui, shopper, bag, onReload, onRemove, onSession, go }) {
   );
 }
 
-function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
+function ShopperCheckout({ ui, shopper, bag, onReload, onSession, onQuote, onGuestPlace, accountsOpen, go }) {
   const [f, setF] = useState(null); // null until the saved profile has loaded
   const [step, setStep] = useState("details");
   const [errors, setErrors] = useState({});
@@ -1051,7 +1087,7 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
     let on = true;
     (async () => {
       let pr = null;
-      try { const rows = await apiRequest("/shopper_profiles?select=*", { method: "GET" }, shopper, onSession); pr = rows && rows[0]; } catch (e) {}
+      if (shopper) try { const rows = await apiRequest("/shopper_profiles?select=*", { method: "GET" }, shopper, onSession); pr = rows && rows[0]; } catch (e) {}
       if (on) setF({ fullName: (pr && pr.full_name) || "", phone: pr && pr.phone ? formatPhone(pr.phone) : "", address1: (pr && pr.address_line1) || "", address2: (pr && pr.address_line2) || "", city: (pr && pr.city) || "", state: (pr && pr.state) || "", postcode: (pr && pr.postcode) || "", country: (pr && pr.country) || "Malaysia", note: "" });
     })();
     return () => { on = false; };
@@ -1060,7 +1096,7 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
   useEffect(() => {
     if (!f || !bag || bag.length === 0) return;
     let on = true;
-    apiRequest("/rpc/checkout_quote", { method: "POST", body: JSON.stringify({ p_state: f.state || null }) }, shopper, onSession).then((q) => { if (on) setQuote(q); }).catch(() => {});
+    onQuote(f.state || null).then((q) => { if (on) setQuote(q); }).catch(() => {});
     return () => { on = false; };
   }, [f && f.state, bagKey]);
   if (!f || !bag) return <ShopperShell ui={ui} page="checkout" title="Checkout"><p className="text-sm" style={{ color: ui.C.muted }}>Loading…</p></ShopperShell>;
@@ -1085,10 +1121,17 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
   async function place() {
     setBusy(true); setFormError("");
     try {
-      const res = await apiRequest("/rpc/place_order", { method: "POST", body: JSON.stringify({ p_name: f.fullName.trim(), p_phone: normalizePhone(f.phone), p_line1: f.address1.trim(), p_line2: f.address2.trim() || null, p_city: f.city.trim(), p_state: f.state.trim(), p_postcode: f.postcode.trim(), p_country: f.country.trim(), p_note: f.note.trim() || null }) }, shopper, onSession);
-      try { sessionStorage.setItem("ravuno_just_placed", res.order_id); } catch (e) {}
+      const details = { p_name: f.fullName.trim(), p_phone: normalizePhone(f.phone), p_line1: f.address1.trim(), p_line2: f.address2.trim() || null, p_city: f.city.trim(), p_state: f.state.trim(), p_postcode: f.postcode.trim(), p_country: f.country.trim(), p_note: f.note.trim() || null };
       let platform = "direct";
       try { platform = sessionStorage.getItem("ravuno_source") || "direct"; } catch (e) {}
+      if (!shopper) {
+        const placed = await onGuestPlace({ ...details, p_source: platform });
+        try { sessionStorage.setItem("ravuno_just_placed", placed.token); } catch (e) {}
+        go(`#track=${placed.token}`);
+        return;
+      }
+      const res = await apiRequest("/rpc/place_order", { method: "POST", body: JSON.stringify(details) }, shopper, onSession);
+      try { sessionStorage.setItem("ravuno_just_placed", res.order_id); } catch (e) {}
       try { await apiRequest("/rpc/set_order_source", { method: "POST", body: JSON.stringify({ p_order: res.order_id, p_source: platform }) }, shopper, onSession); } catch (e) { /* the order is placed either way */ }
       await onReload();
       go(`#order=${res.order_id}`);
@@ -1115,7 +1158,7 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
         {lines}
         <ShopperTotals ui={ui} quote={quote} fallbackSubtotal={bag.filter((b) => b.available).reduce((sum, b) => sum + Number(b.final_price || 0), 0)} />
         <div className="mt-7 space-y-5 text-sm" style={{ color: ui.C.ink }}>
-          <div data-review-contact=""><p className="text-[11px] tracking-[0.14em] uppercase mb-1.5" style={{ color: ui.C.muted }}>Contact</p>{f.fullName.trim()}<br />{formatPhone(normalizePhone(f.phone))}<br />{shopper.user && shopper.user.email}</div>
+          <div data-review-contact=""><p className="text-[11px] tracking-[0.14em] uppercase mb-1.5" style={{ color: ui.C.muted }}>Contact</p>{f.fullName.trim()}<br />{formatPhone(normalizePhone(f.phone))}{shopper && shopper.user ? <><br />{shopper.user.email}</> : null}</div>
           <div data-review-address=""><p className="text-[11px] tracking-[0.14em] uppercase mb-1.5" style={{ color: ui.C.muted }}>Deliver to</p>{[f.address1.trim(), f.address2.trim(), `${f.postcode.trim()} ${f.city.trim()}`, f.state.trim(), f.country.trim()].filter(Boolean).map((l, i) => <span key={i} className="block">{l}</span>)}</div>
           {f.note.trim() && <div><p className="text-[11px] tracking-[0.14em] uppercase mb-1.5" style={{ color: ui.C.muted }}>Your note</p>{f.note.trim()}</div>}
           <p className="text-xs leading-relaxed" style={{ color: ui.C.muted }}>After you place your order we'll show you how to pay by DuitNow or bank transfer, and your pieces are held for you while you do.</p>
@@ -1130,7 +1173,8 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
     );
   }
   return (
-    <ShopperShell ui={ui} page="checkout" wide title="Checkout" intro="Delivery within Malaysia.">
+    <ShopperShell ui={ui} page="checkout" wide title="Checkout" intro={shopper ? "Delivery within Malaysia." : "No account needed. We deliver within Malaysia."}>
+      {!shopper && accountsOpen && <p data-guest-login="" className="text-sm mb-5" style={{ color: ui.C.muted }}>Already have an account? <ShopperLink ui={ui} hash="#login" go={go}>Log in</ShopperLink></p>}
       {lines}
       <ShopperTotals ui={ui} quote={quote} fallbackSubtotal={bag.filter((b) => b.available).reduce((sum, b) => sum + Number(b.final_price || 0), 0)} />
       <form onSubmit={review} noValidate className="space-y-4 mt-8">
@@ -1145,8 +1189,8 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
         <p className="text-[11px] tracking-[0.18em] uppercase pt-1 pb-1 border-b" style={{ color: ui.C.ink, borderColor: ui.C.line }}>Contact</p>
         <ShopperField ui={ui} label="Full name" error={errors.fullName}>{inp("fullName", { autoComplete: "name" })}</ShopperField>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <ShopperField ui={ui} label="Phone number" error={errors.phone}>{inp("phone", { type: "tel", inputMode: "tel", autoComplete: "tel" })}</ShopperField>
-          <ShopperField ui={ui} label="Email"><input value={(shopper.user && shopper.user.email) || ""} readOnly style={{ ...ui.input, color: ui.C.muted }} /></ShopperField>
+          <ShopperField ui={ui} label={shopper ? "Phone number" : "Phone number (WhatsApp)"} error={errors.phone}>{inp("phone", { type: "tel", inputMode: "tel", autoComplete: "tel" })}</ShopperField>
+          {shopper && <ShopperField ui={ui} label="Email"><input value={(shopper.user && shopper.user.email) || ""} readOnly style={{ ...ui.input, color: ui.C.muted }} /></ShopperField>}
         </div>
         <p className="text-[11px] tracking-[0.18em] uppercase pt-3 pb-1 border-b" style={{ color: ui.C.ink, borderColor: ui.C.line }}>Delivery address</p>
         <ShopperField ui={ui} label="Address line 1" error={errors.address1}>{inp("address1", { autoComplete: "address-line1" })}</ShopperField>
@@ -1169,15 +1213,17 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, go }) {
   );
 }
 
-function ShopperOrder({ ui, shopper, orderId, onSession, go }) {
+function ShopperOrder({ ui, shopper, orderId, guest, onSession, go }) {
   const [order, setOrder] = useState(undefined); // undefined = loading, null = not found
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [justPlaced, setJustPlaced] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const load = async () => {
     try {
+      if (guest) { setOrder((await guestRpc("guest_order", { p_token: orderId })) || null); return; }
       await apiRequest("/rpc/refresh_orders", { method: "POST", body: "{}" }, shopper, onSession).catch(() => {});
       const rows = await apiRequest(`/orders?id=eq.${orderId}&select=*,order_items(*),order_events(*)`, { method: "GET" }, shopper, onSession);
       setOrder(rows && rows[0] ? rows[0] : null);
@@ -1191,15 +1237,19 @@ function ShopperOrder({ ui, shopper, orderId, onSession, go }) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 30000); return () => clearInterval(t); }, []);
   async function act(fn) {
     setBusy(true); setErr("");
-    try { await apiRequest(`/rpc/${fn}`, { method: "POST", body: JSON.stringify({ p_order: orderId }) }, shopper, onSession); setConfirmCancel(false); await load(); }
+    try { await (guest ? guestRpc(`guest_${fn}`, { p_token: orderId }) : apiRequest(`/rpc/${fn}`, { method: "POST", body: JSON.stringify({ p_order: orderId }) }, shopper, onSession)); setConfirmCancel(false); await load(); }
     catch (e) { setErr(e.message || "Something went wrong."); }
     finally { setBusy(false); }
   }
+  const backLink = guest ? <ShopperLink ui={ui} hash="" go={go}>Continue shopping</ShopperLink> : <ShopperLink ui={ui} hash="#account" go={go}>Back to my account</ShopperLink>;
+  const copyOrderLink = async () => {
+    try { await navigator.clipboard.writeText(`${window.location.origin}${storeBase()}#track=${orderId}`); setLinkCopied(true); setTimeout(() => setLinkCopied(false), 2000); } catch (e) { setErr("Couldn't copy it. Bookmark this page instead."); }
+  };
   if (order === undefined && !err) return <ShopperShell ui={ui} page="order" title="Your order"><p className="text-sm" style={{ color: ui.C.muted }}>Loading…</p></ShopperShell>;
   if (!order) {
     return (
       <ShopperShell ui={ui} page="order" title="Order not found" intro={err || "We couldn't find this order."}>
-        <ShopperLink ui={ui} hash="#account" go={go}>Back to my account</ShopperLink>
+        {backLink}
       </ShopperShell>
     );
   }
@@ -1229,6 +1279,12 @@ function ShopperOrder({ ui, shopper, orderId, onSession, go }) {
           ) : (
             <p data-claimed-note="" className="text-sm" style={{ color: ui.C.ink }}>Thanks! We'll check your payment of {rm(order.total)} and update this order. You'll see it change here.</p>
           )}
+        </div>
+      )}
+      {guest && !expired && order.status !== "cancelled" && (
+        <div data-save-link="" className="p-4 mb-7" style={{ background: ui.C.tile }}>
+          <p className="text-sm mb-3" style={{ color: ui.C.ink }}>Save this page's link. It's how you come back to pay, or to check your order. Keep it private, because it shows your address.</p>
+          <button onClick={copyOrderLink} className="w-full text-sm font-semibold border" style={{ borderColor: ui.C.ink, color: ui.C.ink, padding: "13px 0" }}>{linkCopied ? "Link copied" : "Copy my order link"}</button>
         </div>
       )}
       {expired && <p data-expired-note="" className="text-sm mb-6" style={{ color: ui.C.red }}>This order has expired because payment wasn't received in time, and the pieces went back on sale.</p>}
@@ -1267,7 +1323,7 @@ function ShopperOrder({ ui, shopper, orderId, onSession, go }) {
       {awaiting && (
         <button data-cancel-order="" onClick={() => (confirmCancel ? act("order_cancel") : setConfirmCancel(true))} disabled={busy} className="w-full text-[11px] tracking-[0.18em] uppercase border mb-3" style={{ borderColor: ui.C.line, color: ui.C.red, padding: "14px 0" }}>{confirmCancel ? "Tap again to cancel this order" : "Cancel order"}</button>
       )}
-      <p className="text-center"><ShopperLink ui={ui} hash="#account" go={go}>Back to my account</ShopperLink></p>
+      <p className="text-center">{backLink}</p>
     </ShopperShell>
   );
 }
@@ -1302,16 +1358,18 @@ function ShopperOrdersSection({ ui, shopper, onSession, go }) {
   );
 }
 
-function ShopperPages({ page, slug, C, serif, shopper, open, checkoutOpen, bag, onReloadBag, onRemoveFromBag, orderId, recovery, note, onSession, onSignOut, onRecoveryDone, go }) {
+function ShopperPages({ page, slug, C, serif, shopper, open, checkoutOpen, bag, onReloadBag, onRemoveFromBag, onQuote, onGuestPlace, orderId, guestOrder, recovery, note, onSession, onSignOut, onRecoveryDone, go }) {
   const ui = { C, serif, input: { border: `1px solid ${C.line}`, background: C.panel, color: C.ink, fontSize: 16, padding: "12px 14px", width: "100%", outline: "none", borderRadius: 0 } };
-  if (!open && !shopper && !(page === "reset" && recovery)) {
+  const buying = page === "bag" || page === "checkout" || page === "order"; // open to everyone, with or without an account
+  if (page === "order" && guestOrder) return <ShopperOrder key={orderId} ui={ui} shopper={null} guest orderId={orderId} onSession={onSession} go={go} />;
+  if (!open && !shopper && !buying && !(page === "reset" && recovery)) {
     return (
       <ShopperShell ui={ui} page="closed" title="Accounts are opening soon" intro="Customer accounts aren't available just yet. You can still browse the shop and message us on WhatsApp to order.">
         <ShopperLink ui={ui} hash="" go={go}>Back to the shop</ShopperLink>
       </ShopperShell>
     );
   }
-  if (page === "bag" || page === "checkout" || page === "order") {
+  if (buying) {
     if (!checkoutOpen) {
       return (
         <ShopperShell ui={ui} page="closed" title="Checkout isn't open yet" intro="You can still browse the shop and message us on WhatsApp to order.">
@@ -1319,9 +1377,9 @@ function ShopperPages({ page, slug, C, serif, shopper, open, checkoutOpen, bag, 
         </ShopperShell>
       );
     }
-    if (!shopper) return <ShopperLogin ui={ui} go={go} onSession={onSession} note="Log in to continue." returnTo={window.location.hash} />;
-    if (page === "bag") return <ShopperBag ui={ui} shopper={shopper} bag={bag} onReload={onReloadBag} onRemove={onRemoveFromBag} onSession={onSession} go={go} />;
-    if (page === "checkout") return <ShopperCheckout ui={ui} shopper={shopper} bag={bag} onReload={onReloadBag} onSession={onSession} go={go} />;
+    if (!shopper && page === "order") return <ShopperLogin ui={ui} go={go} onSession={onSession} note="Log in to see this order." returnTo={window.location.hash} />;
+    if (page === "bag") return <ShopperBag ui={ui} shopper={shopper} bag={bag} onReload={onReloadBag} onRemove={onRemoveFromBag} onSession={onSession} onQuote={onQuote} go={go} />;
+    if (page === "checkout") return <ShopperCheckout key={shopper ? "account" : "guest"} ui={ui} shopper={shopper} bag={bag} onReload={onReloadBag} onSession={onSession} onQuote={onQuote} onGuestPlace={onGuestPlace} accountsOpen={open} go={go} />;
     return <ShopperOrder ui={ui} shopper={shopper} orderId={orderId} onSession={onSession} go={go} />;
   }
   const account = <ShopperAccount ui={ui} shopper={shopper} onSession={onSession} onSignOut={onSignOut} note={note} checkoutOpen={checkoutOpen} go={go} />;
@@ -1451,14 +1509,39 @@ export function PublicStorefront({ slug }) {
     if (s) await signOutRequest(s);
   };
   const rpc = (name, args) => apiRequest(`/rpc/${name}`, { method: "POST", body: JSON.stringify(args || {}) }, shopper, onShopperSession);
+  const loadGuestBag = async (ids) => {
+    if (!ids.length) { setBag([]); return []; }
+    try { const items = (await guestRpc("guest_cart", { p_items: ids })) || []; setBag(items); return items; } catch (e) { setBag((cur) => cur || []); return null; }
+  };
+  const quoteBag = (state) => (shopper ? rpc("checkout_quote", { p_state: state }) : guestRpc("guest_quote", { p_items: guestList(GUEST_BAG_KEY), p_state: state }));
+  const placeGuestOrder = async (details) => {
+    const placed = await guestRpc("guest_place_order", { ...details, p_items: guestList(GUEST_BAG_KEY) });
+    saveGuestList(GUEST_ORDERS_KEY, [{ token: placed.token, number: placed.order_number }, ...guestList(GUEST_ORDERS_KEY)].slice(0, 10));
+    saveGuestList(GUEST_BAG_KEY, []); setBag([]);
+    return placed;
+  };
   const loadBag = async () => {
-    if (!shopper) { setBag(null); return null; }
+    if (!shopper) return loadGuestBag(guestList(GUEST_BAG_KEY));
     try { const items = await rpc("cart_get"); setBag(items || []); return items; } catch (e) { return null; }
   };
-  const removeFromBag = async (id) => { try { setBag(await rpc("cart_remove", { p_item: id })); } catch (e) {} };
+  const removeFromBag = async (id) => {
+    if (!shopper) { const left = guestList(GUEST_BAG_KEY).filter((x) => x !== String(id)); saveGuestList(GUEST_BAG_KEY, left); await loadGuestBag(left); return; }
+    try { setBag(await rpc("cart_remove", { p_item: id })); } catch (e) {}
+  };
   const addToBag = async (item) => {
     setBagMsg("");
-    if (!shopper) { try { sessionStorage.setItem("ravuno_pending_item", item.id); } catch (e) {} go("#login"); return; }
+    if (!shopper) {
+      const id = String(item.id), before = guestList(GUEST_BAG_KEY);
+      if (!before.includes(id) && before.length >= 20) { setBagMsg("Your bag is full (20 pieces max)."); return; }
+      const ids = before.includes(id) ? before : [...before, id];
+      try {
+        const items = (await guestRpc("guest_cart", { p_items: ids })) || [];
+        const it = items.find((x) => String(x.item_id) === id);
+        if (!it || !it.available) { setBagMsg(it && it.reason === "reserved" ? "Someone is holding this piece right now. It may come back if they don't pay." : it && it.reason === "sold" ? "Sorry, this piece has just sold." : "This piece isn't available."); return; }
+        saveGuestList(GUEST_BAG_KEY, ids); setBag(items);
+      } catch (e) { setBagMsg(e.message || "We couldn't add that piece."); }
+      return;
+    }
     try { setBag(await rpc("cart_add", { p_item: item.id })); } catch (e) { setBagMsg(e.message || "We couldn't add that piece."); }
   };
   const shopperId = shopper && shopper.user ? shopper.user.id : null;
@@ -1480,17 +1563,17 @@ export function PublicStorefront({ slug }) {
     } catch (e) { flip(wasOn); }
   };
   useEffect(() => { loadFavs(); }, [shopperId]);
-  useEffect(() => { if (shopperId && checkoutOpen) loadBag(); else if (!shopperId) setBag(null); }, [shopperId, checkoutOpen]);
-  // a piece they tapped "Log in to add to bag" on goes into the bag as soon as they are logged in
+  useEffect(() => { if (checkoutOpen) loadBag(); }, [shopperId, checkoutOpen]);
+  // a bag filled before logging in moves into the account
   useEffect(() => {
     if (!shopperId || !checkoutOpen) return;
-    let pending = null;
-    try { pending = sessionStorage.getItem("ravuno_pending_item"); } catch (e) {}
-    if (!pending) return;
-    try { sessionStorage.removeItem("ravuno_pending_item"); } catch (e) {}
+    const ids = guestList(GUEST_BAG_KEY);
+    if (!ids.length) return;
+    saveGuestList(GUEST_BAG_KEY, []);
     (async () => {
-      try { setBag(await rpc("cart_add", { p_item: pending })); go("#bag"); }
-      catch (e) { setBagMsg(e.message || "We couldn't add that piece."); go(`#item=${pending}`); }
+      let last = null;
+      for (const id of ids) { try { last = await rpc("cart_add", { p_item: id }); } catch (e) { /* sold or held since: leave it out */ } }
+      if (last) { setBag(last); go("#bag"); }
     })();
   }, [shopperId, checkoutOpen]);
   // are accounts open? and did the visitor arrive from an email link (confirm / reset password / expired)?
@@ -1707,6 +1790,7 @@ export function PublicStorefront({ slug }) {
       <style>{`@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@400;500;600;700&display=swap');
         html,body{background:#0C0C0C}
         .rv-bag::after{content:attr(data-count);position:absolute;top:-8px;right:-8px;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:#F2F0EA;color:#0C0C0C;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center}
+        .rv-bag[data-count="0"]::after{display:none}
         @media (min-width:640px){.rv-bag::after{display:none}}`}</style>
 
       {store.announcement && <div className={itemId ? "hidden md:block" : ""}><Marquee text={store.announcement} background="#000000" color="#F2F0EA" /></div>}
@@ -1724,7 +1808,7 @@ export function PublicStorefront({ slug }) {
                 <User size={18} /><span className="hidden sm:inline">{shopper ? "My Account" : "Login / Sign up"}</span>
               </a>
             )}
-            {checkoutOpen && shopper && (
+            {checkoutOpen && (
               <a data-bag-link="" href="#bag" aria-label={`Bag, ${bag ? bag.length : 0} items`} onClick={(e) => { e.preventDefault(); go("#bag"); }}
                 data-count={bag ? bag.length : 0} className="rv-bag relative inline-flex items-center gap-2 text-[11px] tracking-[0.12em] uppercase whitespace-nowrap" style={{ color: "inherit", textDecoration: "none" }}>
                 <ShoppingBag size={18} />
@@ -1748,7 +1832,7 @@ export function PublicStorefront({ slug }) {
 
       {state === "ready" && !itemId && ["login", "signup", "forgot", "reset", "account", "bag", "checkout", "order"].includes(page) && (
         <ShopperPages page={page} slug={slug} C={C} serif={serif} shopper={shopper} open={accountsOpen} recovery={recovery} note={authNote}
-          checkoutOpen={checkoutOpen} bag={bag} onReloadBag={loadBag} onRemoveFromBag={removeFromBag} orderId={route.order}
+          checkoutOpen={checkoutOpen} bag={bag} onReloadBag={loadBag} onRemoveFromBag={removeFromBag} onQuote={quoteBag} onGuestPlace={placeGuestOrder} orderId={route.order} guestOrder={!!route.guest}
           onSession={onShopperSession} onSignOut={onShopperSignOut} onRecoveryDone={() => setRecovery(null)} go={go} />
       )}
 

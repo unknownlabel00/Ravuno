@@ -1449,10 +1449,11 @@ function OrderDetail({ o, priv, shipTemplate, storeLink, onAct, onSaveNote }) {
         {label("Customer")}
         <p className="text-sm" style={{ color: OD.ink }}>{o.customer_name}</p>
         <p data-order-platform="" className="text-xs mt-0.5" style={{ color: OD.mute }}>Bought from: {sourceLabel(o.source)}</p>
-        <p className="text-xs mt-0.5" style={{ color: OD.mute }}>{formatPhone(phone)} · {o.customer_email}</p>
+        <p className="text-xs mt-0.5" style={{ color: OD.mute }}>{formatPhone(phone)} · {o.customer_email || "Guest, no account"}</p>
         <p className="text-xs mt-2 leading-relaxed" style={{ color: OD.mute }}>{[o.ship_line1, o.ship_line2, `${o.ship_postcode} ${o.ship_city}`, o.ship_state, o.ship_country].filter(Boolean).join(", ")}</p>
         {o.customer_note && <p data-order-note-from-customer="" className="text-xs mt-2 italic" style={{ color: OD.gold }}>"{o.customer_note}"</p>}
         <a data-whatsapp-customer="" href={waChatLink(phone, "")} target="_blank" rel="noopener noreferrer" className="inline-block mt-2 text-xs underline" style={{ color: OD.gold }}>WhatsApp {o.customer_name.split(" ")[0]}</a>
+        {o.guest_token && storeLink && <a data-guest-order-link="" href={waChatLink(phone, `Hi ${o.customer_name.split(" ")[0]}! Here's your order ${o.order_number}: ${storeLink}#track=${o.guest_token}`)} target="_blank" rel="noopener noreferrer" className="block mt-2 text-xs underline" style={{ color: OD.gold }}>Send them their order link</a>}
       </div>
 
       <div>
