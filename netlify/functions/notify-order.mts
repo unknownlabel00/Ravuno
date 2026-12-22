@@ -1,8 +1,8 @@
 // Sends the seller a Telegram message for every new order and every "I have paid".
-// The database puts one row in order_alerts per alert and then calls this address with an empty body.
-// Nothing in the request is trusted: we only send alerts that are waiting in the table, and each one is
-// claimed before sending, so a stranger calling this address can't create, change or repeat a message.
+// The database calls this address with one-time tickets (order_alerts.ticket). A ticket is random, works once, and
+// only fetches that one alert, so this function needs no database master key and a stranger can't trigger or read anything.
 const SUPABASE_URL = "https://qixrcxwinvcwqddnvowq.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_2LdyldgK6bdhssGp_Kz3JQ_7f4GcRAg"; // the public key the shop itself uses
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const rm = (n: unknown) => `RM${Number(n || 0).toFixed(2)}`;
@@ -16,36 +16,27 @@ export function alertText(kind: string, order: any): string {
   return `${head}\n\n${items}\n\nTotal ${rm(order.total)} (${ship}, ${order.ship_state})\n${next}\n\nhttps://ravuno.netlify.app`;
 }
 
+const rpc = (name: string, ticket: string) => fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+  method: "POST", headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY }, body: JSON.stringify({ p_ticket: ticket }),
+});
+
 export default async (req: Request) => {
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
-  const key = Netlify.env.get("SUPABASE_SERVICE_ROLE_KEY");
   const token = Netlify.env.get("TELEGRAM_BOT_TOKEN");
   const chatId = Netlify.env.get("TELEGRAM_CHAT_ID");
-  if (!key || !token || !chatId) return json({ error: "Not configured" }, 500);
+  if (!token || !chatId) return json({ error: "Not configured" }, 500);
 
-  const db = (path: string, init: RequestInit = {}) => fetch(`${SUPABASE_URL}/rest/v1${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", apikey: key, Authorization: `Bearer ${key}`, Prefer: "return=representation" },
-  });
-
-  // everything still waiting from the last day, so one missed call is picked up by the next one
-  const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
-  const waitingRes = await db(`/order_alerts?select=id&sent_at=is.null&created_at=gte.${since}&order=id.asc&limit=10`);
-  if (!waitingRes.ok) { console.error("order_alerts read failed", waitingRes.status); return json({ error: "Database error" }, 502); }
+  const body: any = await req.json().catch(() => null);
+  const tickets = (Array.isArray(body?.tickets) ? body.tickets : []).filter((t: unknown) => typeof t === "string" && /^[0-9a-f-]{36}$/i.test(t)).slice(0, 10);
 
   let sent = 0, failed = 0;
-  for (const { id } of await waitingRes.json()) {
-    const claim = await db(`/order_alerts?id=eq.${id}&sent_at=is.null&select=id,kind,order_id`, { method: "PATCH", body: JSON.stringify({ sent_at: new Date().toISOString() }) });
-    const alert = claim.ok ? (await claim.json())[0] : null;
-    if (!alert) continue; // another call is already sending it
+  for (const ticket of tickets) {
     try {
-      let text = "✅ Ravuno order alerts are on. You'll get a message here for every new order and every payment.";
-      if (alert.kind !== "test") {
-        const orderRes = await db(`/orders?id=eq.${alert.order_id}&select=order_number,total,shipping_fee,free_shipping,ship_state,expires_at,order_items(title,size,price)`);
-        const order = orderRes.ok ? (await orderRes.json())[0] : null;
-        if (!order) throw new Error(`order not readable (${orderRes.status})`);
-        text = alertText(alert.kind, order);
-      }
+      const res = await rpc("claim_order_alert", ticket);
+      if (!res.ok) throw new Error(`database ${res.status}`);
+      const alert = await res.json();
+      if (!alert) continue; // unknown ticket, or already sent
+      const text = alert.kind === "test" ? "✅ Ravuno order alerts are on. You'll get a message here for every new order and every payment." : alertText(alert.kind, alert.order);
       const tg = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, text: text.slice(0, 4000), link_preview_options: { is_disabled: true } }),
@@ -54,8 +45,8 @@ export default async (req: Request) => {
       sent++;
     } catch (e) {
       failed++;
-      console.error("order alert failed", id, (e as Error).message);
-      await db(`/order_alerts?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ sent_at: null }) }); // try again next time
+      console.error("order alert failed", (e as Error).message);
+      await rpc("release_order_alert", ticket).catch(() => {}); // goes out with the next alert
     }
   }
   return json({ sent, failed });
