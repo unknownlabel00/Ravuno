@@ -1,7 +1,8 @@
 import React from "react";
 import { useState, useEffect, useRef } from "react";
 import { ChevronRight, ChevronLeft, Image as ImageIcon, Search, ShoppingBag, User, ArrowRight, Shirt, Recycle, ShieldCheck, Truck, SlidersHorizontal } from "lucide-react";
-import { AUTH_URL, Lightbox, REST_URL, SHOP_CATEGORIES, SUPABASE_ANON_KEY, apiRequest, apparelMeasureParts, authRequest, checkoutIsOpen, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, signInRequest, signOutRequest, smallPhoto, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
+import { ProductPage } from "./ProductPage";
+import { AUTH_URL, Lightbox, REST_URL, SHOP_CATEGORIES, SUPABASE_ANON_KEY, apiRequest, authRequest, checkoutIsOpen, fmtRM, fmtWhen, formatPhone, getDisplaySize, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, signInRequest, signOutRequest, smallPhoto, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // customers (shoppers) get their own session slot, so a customer login can never overwrite or become an admin login
 const SHOPPER_SESSION_KEY = "ravuno_shopper_session";
@@ -522,8 +523,10 @@ function ShopperLogin({ ui, go, onSession, note, returnTo }) {
     catch (ex) { setErr(friendlyLoginError(ex.message)); }
     finally { setBusy(false); }
   }
+  let waiting = false;
+  try { waiting = !!sessionStorage.getItem("ravuno_pending_item"); } catch (e) {}
   return (
-    <ShopperShell ui={ui} page="login" title="Log in" intro="Welcome back.">
+    <ShopperShell ui={ui} page="login" title="Log in" intro={waiting ? "Log in or create an account, and we'll put your piece in your bag." : "Welcome back."}>
       {note && <p data-shopper-note="" className="text-sm mb-5" style={{ color: ui.C.ink }}>{note}</p>}
       <form onSubmit={submit} noValidate className="space-y-4">
         <ShopperField ui={ui} label="Email"><input name="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} style={ui.input} /></ShopperField>
@@ -531,10 +534,11 @@ function ShopperLogin({ ui, go, onSession, note, returnTo }) {
         {err && <p role="alert" data-form-error="" className="text-sm" style={{ color: "#B5472F" }}>{err}</p>}
         <ShopperButton ui={ui} busy={busy}>{busy ? "Logging in…" : "Log in"}</ShopperButton>
       </form>
-      <p className="flex items-center justify-between mt-6">
-        <ShopperLink ui={ui} hash="#forgot" go={go}>Forgot password?</ShopperLink>
-        <ShopperLink ui={ui} hash="#signup" go={go}>Create an account</ShopperLink>
-      </p>
+      <p className="mt-5"><ShopperLink ui={ui} hash="#forgot" go={go}>Forgot password?</ShopperLink></p>
+      <div className="mt-8 pt-6 border-t" style={{ borderColor: ui.C.line }}>
+        <p className="text-sm mb-3" style={{ color: ui.C.muted }}>New here?</p>
+        <a href="#signup" onClick={(e) => { e.preventDefault(); go("#signup"); }} className="block w-full text-center text-[11px] tracking-[0.18em] uppercase" style={{ border: `1px solid ${ui.C.ink}`, color: ui.C.ink, padding: "14px 0", textDecoration: "none" }}>Create an account</a>
+      </div>
     </ShopperShell>
   );
 }
@@ -1345,8 +1349,7 @@ export function PublicStorefront({ slug }) {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [fPrice, setFPrice] = useState("");
   const [showFilters, setShowFilters] = useState(false);
-  const touchX = useRef(null);
-  const [photoIdx, setPhotoIdx] = useState(0);
+  const [shipping, setShipping] = useState(null); // shipping prices and hold time, for the product page
   const [copied, setCopied] = useState(false);
   const gridRef = useRef(null);
   const searchRef = useRef(null);
@@ -1398,6 +1401,7 @@ export function PublicStorefront({ slug }) {
         setStoreItems((itemRows || []).map(rowToItem));
         tagOwnerRef.current = sf.user_id;
         publicApiRequest(`/tag_guide?select=id&user_id=eq.${sf.user_id}&published=eq.true&limit=1`).then((r) => setHasTags(!!(r && r.length))).catch(() => {});
+        publicApiRequest(`/rpc/shop_shipping_info?p_seller=${sf.user_id}`).then((d) => setShipping(d && d.ship_west != null ? d : null)).catch(() => {});
         try {
           const viewKey = `rvn_view_${slug}`;
           if (!sessionStorage.getItem(viewKey)) { sessionStorage.setItem(viewKey, "1"); track("view", null); }
@@ -1421,7 +1425,6 @@ export function PublicStorefront({ slug }) {
     window.addEventListener("hashchange", sync);
     return () => { window.removeEventListener("popstate", sync); window.removeEventListener("hashchange", sync); };
   }, []);
-  useEffect(() => { setPhotoIdx(0); }, [itemId]);
   // Filtering hides the home sections above the grid (and bringing them back shows them again), so the page height jumps.
   // Without this the browser keeps the old scroll position and drops you at the bottom, so put the grid back at the top of the screen.
   const filteringNow = search.trim() !== "" || categoryFilter !== "all";
@@ -1567,16 +1570,11 @@ export function PublicStorefront({ slug }) {
   useEffect(() => { if (state === "ready") document.title = selected ? `${productTitle(selected)} | ${storeName}` : storeName; }, [state, storeName, selected && selected.id]);
   const selectedPhotos = (selected && selected.photos) || [];
   const specRows = selected ? [
-    ["Size", getDisplaySize(selected)],
-    ["Condition", selected.condition ? `${selected.condition}/10${selected.remark && selected.remark !== "No visible flaws" ? ` · ${selected.remark}` : ""}` : ""],
     ["Colour", [selected.colour, selected.colourCondition ? `(${selected.colourCondition}/10)` : ""].filter(Boolean).join(" ")],
     ["Pattern", selected.pattern],
     ["Brand", selected.brand],
     ["Category", categoryLine(selected)],
   ].filter(([, v]) => v) : [];
-  const measureLines = selected
-    ? (selected.category === "apparel" ? apparelMeasureParts(selected.attributes || {}, getApparelSubcategory(selected.itemType)) : getFilledAttrLines(selected))
-    : [];
   const related = selected ? [...available.filter((i) => i.id !== selected.id && shopCategoryOf(i) === shopCategoryOf(selected)), ...available.filter((i) => i.id !== selected.id && shopCategoryOf(i) !== shopCategoryOf(selected) && i.category === selected.category)].slice(0, 4) : [];
   const saleItems = available.map((i) => [i, saleFor(i, saleCtx)]).filter(([, x]) => x.off > 0).sort((x, y) => y[1].off / (Number(y[0].price) || 1) - x[1].off / (Number(x[0].price) || 1)).map(([i]) => i);
   const itemById = new Map(storeItems.map((i) => [String(i.id), i]));
@@ -1624,7 +1622,6 @@ export function PublicStorefront({ slug }) {
   }, [state, itemId]);
 
   const selSale = selected && selected.status !== "sold" ? saleFor(selected, saleCtx) : null;
-  const selOnSale = !!selSale && selSale.off > 0;
   const selReserved = !!selected && selected.status !== "sold" && isReserved(selected);
   const selInBag = !!selected && !!bag && bag.some((b) => b.item_id === selected.id);
   const C = { bg: "#0C0C0C", ink: "#F2F0EA", muted: "#9C988F", line: "#2B2B2B", tile: "#171717", panel: "#141414", red: "#E8694F" };
@@ -1712,7 +1709,7 @@ export function PublicStorefront({ slug }) {
         .rv-bag::after{content:attr(data-count);position:absolute;top:-8px;right:-8px;min-width:16px;height:16px;padding:0 4px;border-radius:9999px;background:#F2F0EA;color:#0C0C0C;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center}
         @media (min-width:640px){.rv-bag::after{display:none}}`}</style>
 
-      {store.announcement && <Marquee text={store.announcement} background="#000000" color="#F2F0EA" />}
+      {store.announcement && <div className={itemId ? "hidden md:block" : ""}><Marquee text={store.announcement} background="#000000" color="#F2F0EA" /></div>}
 
       <header className="sticky top-0 z-30 border-b" style={{ borderColor: C.line, background: C.bg }}>
         <div className="max-w-7xl mx-auto px-5 flex flex-wrap items-center">
@@ -1735,7 +1732,7 @@ export function PublicStorefront({ slug }) {
               </a>
             )}
           </div>
-          <nav className="order-3 w-full md:order-2 md:w-auto md:flex-1 md:justify-center flex items-center gap-7 overflow-x-auto pb-3 md:py-0 text-[12px] font-medium tracking-[0.06em] whitespace-nowrap">
+          <nav className={`${itemId ? "hidden md:flex" : "flex"} order-3 w-full md:order-2 md:w-auto md:flex-1 md:justify-center items-center gap-7 overflow-x-auto pb-3 md:py-0 text-[12px] font-medium tracking-[0.06em] whitespace-nowrap`}>
             {navItems.map((n) => (
               <a key={n.key} href={storeBase() + n.hash} onClick={(e) => { e.preventDefault(); go(n.hash); }}
                 style={{ color: n.hot ? C.red : "inherit", textDecoration: "none", paddingBottom: 3, borderBottom: `1px solid ${activeNav === n.key ? (n.hot ? C.red : C.ink) : "transparent"}` }}>{n.label}</a>
@@ -1954,145 +1951,18 @@ export function PublicStorefront({ slug }) {
         </main>
       )}
 
-      {state === "ready" && itemId && (
-        <main className="max-w-5xl mx-auto px-5 py-8 pb-28 md:pb-8">
-          <button onClick={closeItem} className="text-[11px] tracking-[0.16em] uppercase mb-6">← Back</button>
-          {!selected ? (
-            <p className="text-center text-sm py-24" style={{ color: C.muted }}>This piece is no longer available.</p>
-          ) : (
-            <>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8 md:gap-12">
-                <div className="min-w-0">
-                  <div data-gallery="" className="relative w-full overflow-hidden flex items-center justify-center" style={{ background: C.tile, aspectRatio: "1 / 1", border: `1px solid ${C.line}`, borderRadius: 6, touchAction: "pan-y" }}
-                    onTouchStart={(e) => { touchX.current = e.touches[0].clientX; }}
-                    onTouchEnd={(e) => { if (touchX.current === null || selectedPhotos.length < 2) return; const dx = e.changedTouches[0].clientX - touchX.current; touchX.current = null; if (Math.abs(dx) > 40) setPhotoIdx((i) => (dx < 0 ? (i + 1) % selectedPhotos.length : (i - 1 + selectedPhotos.length) % selectedPhotos.length)); }}>
-                    {selOnSale && <span className="absolute top-3 right-3 z-10 text-[11px] tracking-[0.14em] uppercase px-3 py-1.5" style={{ background: "#B5472F", color: "#FFFFFF", borderRadius: 3 }}>{selSale.badge} sale</span>}
-                    {selectedPhotos.length > 0 ? (
-                      <img src={selectedPhotos[photoIdx] || selectedPhotos[0]} alt={productTitle(selected)} onClick={() => setLightbox({ photos: selectedPhotos, index: photoIdx })}
-                        className="w-full h-full object-contain cursor-pointer" />
-                    ) : (
-                      <ImageIcon size={28} style={{ color: C.muted }} />
-                    )}
-                    {selectedPhotos.length > 1 && (
-                      <>
-                        <button data-photo-prev="" aria-label="Previous photo" onClick={() => setPhotoIdx((i) => (i - 1 + selectedPhotos.length) % selectedPhotos.length)} className="absolute left-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center" style={{ background: "rgba(12,12,12,0.6)", color: "#FFFFFF" }}><ChevronLeft size={18} /></button>
-                        <button data-photo-next="" aria-label="Next photo" onClick={() => setPhotoIdx((i) => (i + 1) % selectedPhotos.length)} className="absolute right-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-full flex items-center justify-center" style={{ background: "rgba(12,12,12,0.6)", color: "#FFFFFF" }}><ChevronRight size={18} /></button>
-                        <span data-photo-count="" className="absolute bottom-2 right-2 text-[11px] font-semibold tracking-[0.08em] px-2 py-1" style={{ background: "rgba(12,12,12,0.65)", color: "#FFFFFF", borderRadius: 3 }}>{(photoIdx % selectedPhotos.length) + 1} / {selectedPhotos.length}</span>
-                      </>
-                    )}
-                  </div>
-                  {selectedPhotos.length > 1 && (
-                    <div className="flex gap-2 mt-3 overflow-x-auto pb-1 max-w-full">
-                      {selectedPhotos.map((p, idx) => (
-                        <button key={idx} data-thumb={idx} aria-label={`Photo ${idx + 1}`} onClick={() => setPhotoIdx(idx)} className="shrink-0 overflow-hidden" style={{ width: 72, height: 72, border: `1px solid ${idx === photoIdx ? C.ink : C.line}`, opacity: idx === photoIdx ? 1 : 0.65, borderRadius: 4 }}>
-                          <img key={p} src={smallPhoto(p)} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover"
-                            onError={(e) => { const el = e.currentTarget; if (!el.dataset.full) { el.dataset.full = "1"; el.src = p; } }} />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="min-w-0">
-                  {selected.brand && <p className="text-[11px] tracking-[0.18em] uppercase mb-2" style={{ color: C.muted }}>{selected.brand}</p>}
-                  <h1 className="text-3xl md:text-4xl leading-tight mb-3" style={serif}>{productTitle(selected)}</h1>
-                  {getDisplaySize(selected) && <span data-size-chip="" className="inline-block text-[11px] font-semibold tracking-[0.14em] uppercase px-3 py-1.5 mb-4" style={{ border: `1px solid ${C.ink}`, borderRadius: 3 }}>Size {getDisplaySize(selected)}</span>}
-                  <p className="text-xl mb-6" style={{ textDecoration: selected.status === "sold" ? "line-through" : "none", color: selected.status === "sold" ? C.muted : C.ink }}>
-                    {selOnSale ? (
-                      <><span style={{ color: C.red }}>{fmtRM(selSale.price)}</span> <span className="text-base ml-1" style={{ color: C.muted, textDecoration: "line-through" }}>RM{selected.price}</span></>
-                    ) : (<>RM{selected.price || "?"}</>)}
-                  </p>
-
-                  <dl className="mb-6 text-sm">
-                    {specRows.map(([k, v]) => (
-                      <div key={k} className="flex justify-between gap-4 py-2.5 border-b" style={{ borderColor: C.line }}>
-                        <dt style={{ color: C.muted }}>{k}</dt><dd className="text-right">{v}</dd>
-                      </div>
-                    ))}
-                  </dl>
-
-                  {measureLines.length > 0 && (
-                    <div className="mb-6">
-                      <p className="text-[11px] tracking-[0.16em] uppercase mb-2" style={{ color: C.muted }}>Measurements</p>
-                      <table data-size-table="" className="w-full text-sm" style={{ borderCollapse: "collapse" }}>
-                        <tbody>
-                          {measureLines.map((l, idx) => { const at = l.indexOf(": "); const k = at > 0 ? l.slice(0, at) : l; const v = at > 0 ? l.slice(at + 2) : ""; return (
-                            <tr key={idx} style={{ borderBottom: `1px solid ${C.line}` }}><td className="py-2" style={{ color: C.muted }}>{k}</td><td className="py-2 text-right">{v}</td></tr>
-                          ); })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-
-                  {selected.remark && (
-                    <div className="mb-8">
-                      <p className="text-[11px] tracking-[0.16em] uppercase mb-2" style={{ color: C.muted }}>Remarks</p>
-                      <p className="text-sm leading-relaxed">{selected.remark}</p>
-                    </div>
-                  )}
-
-                  {selected.status === "sold" ? (
-                    <div className="py-4 text-center text-[11px] tracking-[0.18em] uppercase" style={{ border: `1px solid ${C.line}`, color: C.muted }}>This piece has sold</div>
-                  ) : selReserved ? (
-                    <div data-reserved-note="" className="py-4 px-3 text-center text-[11px] tracking-[0.18em] uppercase leading-relaxed" style={{ border: `1px solid ${C.line}`, color: C.muted }}>Reserved. Another customer is holding this piece. It may come back if they don't pay.</div>
-                  ) : (
-                    <>
-                      {checkoutOpen && (
-                        <>
-                          <button data-add-to-bag="" onClick={() => (selInBag ? go("#bag") : addToBag(selected))} className="block w-full text-center text-[11px] tracking-[0.18em] uppercase py-4 mb-3" style={{ background: C.ink, color: C.bg }}>
-                            {selInBag ? "In your bag · View bag" : shopper ? "Add to bag" : "Log in to add to bag"}
-                          </button>
-                          {bagMsg && <p role="alert" data-bag-error="" className="text-xs mb-3 text-center" style={{ color: C.red }}>{bagMsg}</p>}
-                        </>
-                      )}
-                      <button data-favourite="" aria-pressed={favIds.has(String(selected.id))} onClick={() => toggleFav(selected.id)} className="block w-full text-center text-[11px] tracking-[0.18em] uppercase py-3 mb-3" style={{ border: `1px solid ${C.line}`, color: favIds.has(String(selected.id)) ? "#C9A567" : C.ink, background: "transparent" }}>
-                        {favIds.has(String(selected.id)) ? "♥ Saved" : "♡ Save for later"}
-                      </button>
-                      {waDigits && selected.status !== "sold" && (
-                        <button data-make-offer="" onClick={() => openOffer(selected)} className="block w-full text-center text-[11px] tracking-[0.18em] uppercase py-3 mb-3" style={{ border: `1px solid ${C.line}`, color: C.ink, background: "transparent" }}>
-                          Make an offer
-                        </button>
-                      )}
-                      {waDigits ? (
-                        <a href={waLink(selected)} onClick={() => track("whatsapp", selected)} target="_blank" rel="noreferrer" className="block text-center text-[11px] tracking-[0.18em] uppercase py-4" style={checkoutOpen ? { border: `1px solid ${C.ink}`, color: C.ink } : { background: C.ink, color: C.bg }}>
-                          Enquire on WhatsApp
-                        </a>
-                      ) : (
-                        <p className="text-xs text-center" style={{ color: C.muted }}>Contact details unavailable</p>
-                      )}
-                    </>
-                  )}
-                  <button onClick={copyLink} className="block w-full text-center text-[11px] tracking-[0.16em] uppercase mt-4" style={{ color: C.muted }}>
-                    {copied ? "Link copied" : "Copy link to this piece"}
-                  </button>
-                </div>
-              </div>
-
-              {selected.status !== "sold" && !selReserved && (checkoutOpen || waDigits) && (
-                <div data-sticky-buy="" className="md:hidden fixed bottom-0 inset-x-0 z-40 flex items-center gap-4 px-5 py-3 border-t" style={{ background: C.bg, borderColor: C.line }}>
-                  <div className="shrink-0">
-                    <p className="text-[10px] tracking-[0.14em] uppercase" style={{ color: C.muted }}>Price</p>
-                    <p className="text-base font-semibold" style={{ color: selOnSale ? C.red : C.ink }}>{selOnSale ? fmtRM(selSale.price) : `RM${selected.price || "?"}`}</p>
-                  </div>
-                  {checkoutOpen ? (
-                    <button data-sticky-add="" onClick={() => (selInBag ? go("#bag") : addToBag(selected))} className="flex-1 text-center text-[11px] font-semibold tracking-[0.16em] uppercase py-3.5" style={{ background: C.ink, color: C.bg, borderRadius: 3 }}>
-                      {selInBag ? "View bag" : shopper ? "Add to bag" : "Log in to add"}
-                    </button>
-                  ) : (
-                    <a href={waLink(selected)} onClick={() => track("whatsapp", selected)} target="_blank" rel="noreferrer" className="flex-1 text-center text-[11px] font-semibold tracking-[0.16em] uppercase py-3.5" style={{ background: C.ink, color: C.bg, borderRadius: 3, textDecoration: "none" }}>Enquire</a>
-                  )}
-                </div>
-              )}
-
-              {related.length > 0 && (
-                <section className="mt-16">
-                  {sectionTitle("You may also like")}
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-8">{related.map(renderCard)}</div>
-                </section>
-              )}
-            </>
-          )}
+      {state === "ready" && itemId && !selected && (
+        <main className="max-w-5xl mx-auto px-5 py-8">
+          <button onClick={closeItem} className="text-sm mb-6 py-2">← Back to shop</button>
+          <p className="text-center text-sm py-24" style={{ color: C.muted }}>This piece is no longer available.</p>
         </main>
+      )}
+      {state === "ready" && selected && (
+        <ProductPage key={selected.id} item={selected} C={C} serif={serif} sale={selSale} reserved={selReserved} inBag={selInBag} bagMsg={bagMsg}
+          checkoutOpen={checkoutOpen} waHref={waDigits ? waLink(selected) : ""} shipping={shipping} saved={favIds.has(String(selected.id))} details={specRows}
+          related={related} relatedTitle={related.length > 0 && related.every((i) => shopCategoryOf(i) === shopCategoryOf(selected)) ? `More ${shopCategoryLabel(shopCategoryOf(selected))}` : "You may also like"} renderCard={renderCard} copied={copied}
+          onBack={closeItem} onAddToBag={() => addToBag(selected)} onViewBag={() => go("#bag")} onSave={() => toggleFav(selected.id)} onOffer={() => openOffer(selected)}
+          onWhatsApp={() => track("whatsapp", selected)} onCopyLink={copyLink} onOpenPhotos={(index) => setLightbox({ photos: selectedPhotos, index })} />
       )}
 
       {state === "ready" && !itemId && page === "sale" && (

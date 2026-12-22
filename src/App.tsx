@@ -2404,7 +2404,7 @@ function AnalyticsTab({ session, updateSession, storefront, items, txns, purchas
   const origin = typeof window !== "undefined" ? window.location.origin : "";
   const copyTracked = async (key) => {
     try {
-      await navigator.clipboard.writeText(`${origin}/store/${storefront.slug}?src=${key}`);
+      await navigator.clipboard.writeText(`${origin}/store/${storefront.slug}?utm_source=${key}`);
       setCopiedKey(key); setTimeout(() => setCopiedKey(""), 1500);
     } catch (e) { /* ignore */ }
   };
@@ -2476,7 +2476,7 @@ function AnalyticsTab({ session, updateSession, storefront, items, txns, purchas
       </AnalyticsCard>
 
       {storefront && (
-        <AnalyticsCard title="Tracked links" hint="Use a different link in each post or channel. Visits through it are labelled with that source, even if the app can't detect it.">
+        <AnalyticsCard title="Tracked links" hint="These links show your logo and shop name when shared. Use a different one in each post or channel. Visits through it are labelled with that source, even if the app can't detect it.">
           <div className="flex flex-wrap gap-2">
             {TRACKED_CHANNELS.map(([key, name]) => (
               <button key={key} onClick={() => copyTracked(key)} className="flex items-center gap-1.5 text-xs font-medium px-3 py-2 rounded-lg border"
@@ -2485,7 +2485,7 @@ function AnalyticsTab({ session, updateSession, storefront, items, txns, purchas
               </button>
             ))}
           </div>
-          <p className="text-[11px] mt-3 break-all" style={{ color: "#75726C", fontFamily: "'IBM Plex Mono', monospace" }}>{origin}/store/{storefront.slug}?src=threads</p>
+          <p className="text-[11px] mt-3 break-all" style={{ color: "#75726C", fontFamily: "'IBM Plex Mono', monospace" }}>{origin}/store/{storefront.slug}?utm_source=threads</p>
         </AnalyticsCard>
       )}
 
