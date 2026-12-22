@@ -2585,6 +2585,8 @@ function AnalyticsTab({ session, updateSession, storefront, items, txns, purchas
 
 function StorefrontTab({ storefront, onSaveStorefront, storefrontSaving, storefrontError, collections, onSaveFields, onSaveBanners, onUploadImage, onSaveCollection, onDeleteCollection, logoUrl, onLogoUpload, onLogoRemove, onLogoTransparent, logoMsg, logoUploading, items, onSaveStoreSale, onSetItemSale, onSetCollectionSale }) {
   const [slugDraft, setSlugDraft] = useState(storefront?.slug || "");
+  const [nameDraft, setNameDraft] = useState(storefront?.name || "");
+  useEffect(() => { setNameDraft(storefront?.name || ""); }, [storefront?.name]);
   const [whatsappDraft, setWhatsappDraft] = useState(storefront?.whatsappNumber || "");
   const [introDraft, setIntroDraft] = useState(storefront?.intro || "");
   useEffect(() => { setSlugDraft(storefront?.slug || ""); setWhatsappDraft(storefront?.whatsappNumber || ""); setIntroDraft(storefront?.intro || ""); }, [storefront?.slug, storefront?.whatsappNumber, storefront?.intro]);
@@ -2616,6 +2618,11 @@ function StorefrontTab({ storefront, onSaveStorefront, storefrontSaving, storefr
           </div>
         </label>
         <label className="block mb-3">
+          <span className="block text-[10px] mb-1 uppercase tracking-wide" style={{ color: "#75726C" }}>Shop name (shown when you share a link)</span>
+          <input data-shop-name value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} maxLength={60} placeholder="I Sell Everything"
+            className="w-full px-3 py-2 rounded-lg border text-sm outline-none" style={{ borderColor: "#2A2A2F", background: "#0B0B0C", color: "#F2F0EA" }} />
+        </label>
+        <label className="block mb-3">
           <span className="block text-[10px] mb-1 uppercase tracking-wide" style={{ color: "#75726C" }}>WhatsApp number (with country code)</span>
           <input value={whatsappDraft} onChange={(e) => setWhatsappDraft(e.target.value)} placeholder="60123456789"
             className="w-full px-3 py-2 rounded-lg border text-sm outline-none" style={{ borderColor: "#2A2A2F", background: "#0B0B0C", color: "#F2F0EA" }} />
@@ -2628,7 +2635,7 @@ function StorefrontTab({ storefront, onSaveStorefront, storefrontSaving, storefr
         </label>
         {storefrontError && <p className="text-xs mb-2" style={{ color: "#C9695E" }}>{storefrontError}</p>}
         <div className="flex items-center gap-3">
-          <button onClick={() => onSaveStorefront(slugDraft, whatsappDraft, introDraft)} disabled={storefrontSaving || !slugDraft.trim()}
+          <button onClick={() => onSaveStorefront(slugDraft, whatsappDraft, introDraft, nameDraft)} disabled={storefrontSaving || !slugDraft.trim()}
             className="text-xs font-semibold px-4 py-2 rounded-lg" style={{ background: "#C9A567", color: "#0B0B0C", opacity: (storefrontSaving || !slugDraft.trim()) ? 0.5 : 1 }}>
             {storefrontSaving ? "Saving…" : storefront ? "Update storefront" : "Create storefront"}
           </button>
@@ -2939,7 +2946,7 @@ export default function App() {
         if (purchaseRows !== null) setPurchases((purchaseRows || []).map(rowToPurchase));
         if (storefrontRows !== null) {
           const sfRow = storefrontRows && storefrontRows[0];
-          setStorefront(sfRow ? { slug: sfRow.slug, whatsappNumber: sfRow.whatsapp_number || "", bannerUrl: sfRow.banner_url || "", intro: sfRow.intro || "", sale: sfRow.sale || null, banners: Array.isArray(sfRow.banners) ? sfRow.banners : [], announcement: sfRow.announcement || "", faq: Array.isArray(sfRow.faq) ? sfRow.faq : [] } : null);
+          setStorefront(sfRow ? { slug: sfRow.slug, name: sfRow.name || "", whatsappNumber: sfRow.whatsapp_number || "", bannerUrl: sfRow.banner_url || "", intro: sfRow.intro || "", sale: sfRow.sale || null, banners: Array.isArray(sfRow.banners) ? sfRow.banners : [], announcement: sfRow.announcement || "", faq: Array.isArray(sfRow.faq) ? sfRow.faq : [] } : null);
         }
         if (collectionRows !== null) setCollections((collectionRows || []).map(rowToCollection));
         if (customerRows !== null) setCustomers((customerRows || []).map(rowToCustomer));
@@ -3183,18 +3190,18 @@ export default function App() {
     catch (e) { setSaveError(true); }
   }
 
-  async function saveStorefrontSettings(slug, whatsappNumber, intro) {
+  async function saveStorefrontSettings(slug, whatsappNumber, intro, name) {
     if (!session) return;
     const cleanSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, "");
     if (!cleanSlug) { setStorefrontError("Pick a slug using only letters, numbers, and dashes."); return; }
     setStorefrontSaving(true);
     setStorefrontError("");
     try {
-      const row = { user_id: session.user.id, slug: cleanSlug, whatsapp_number: whatsappNumber.trim() || null, intro: (intro || "").trim() || null, updated_at: new Date().toISOString() };
+      const row = { user_id: session.user.id, slug: cleanSlug, name: (name || "").trim() || null, whatsapp_number: whatsappNumber.trim() || null, intro: (intro || "").trim() || null, updated_at: new Date().toISOString() };
       await apiRequest("/storefronts?on_conflict=user_id", {
         method: "POST", body: JSON.stringify(row), headers: { Prefer: "resolution=merge-duplicates,return=representation" },
       }, session, updateSession);
-      setStorefront((prev) => ({ ...prev, slug: cleanSlug, whatsappNumber: whatsappNumber.trim(), intro: (intro || "").trim() }));
+      setStorefront((prev) => ({ ...prev, slug: cleanSlug, name: (name || "").trim(), whatsappNumber: whatsappNumber.trim(), intro: (intro || "").trim() }));
     } catch (e) {
       setStorefrontError(e.message && e.message.includes("duplicate") ? "That link is already taken — try another." : "Couldn't save — try again.");
     } finally {

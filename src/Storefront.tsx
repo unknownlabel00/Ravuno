@@ -257,9 +257,15 @@ function validateCheckout(f) {
 const STOREFRONT_ITEM_COLUMNS = "id,user_id,title,category,item_type,brand,condition,colour,colour_condition,remark,price,status,attributes,custom_attributes,photos,show_on_storefront,featured,sale,reserved_until,created_at";
 
 // ---------- storefront v5: routes, banner slideshow, and the owner's editors for banners / FAQ / collections ----------
+// A product has its own address, /store/<name>/item/<id>, so a shared link can show its photo and price
+// (a # never reaches the server). Every other page stays a # on /store/<name>. Old #item= links still open.
+const storeBase = () => { const m = window.location.pathname.match(/^\/store\/[a-zA-Z0-9-]+/); return m ? m[0] : window.location.pathname; };
+const itemPath = (id) => `${storeBase()}/item/${id}`;
+
 function parseStoreHash() {
   const h = typeof window !== "undefined" ? window.location.hash : "";
   let m;
+  if (!h && typeof window !== "undefined" && (m = window.location.pathname.match(/^\/store\/[a-zA-Z0-9-]+\/item\/([A-Za-z0-9-]+)/))) return { page: "home", item: m[1], collection: null };
   if ((m = h.match(/^#item=([A-Za-z0-9-]+)/))) return { page: "home", item: m[1], collection: null };
   if ((m = h.match(/^#collection=([A-Za-z0-9-]+)/))) return { page: "collection", item: null, collection: m[1] };
   if (h === "#sale") return { page: "sale", item: null, collection: null };
@@ -1327,7 +1333,7 @@ const PAGE_SIZE = 24;
 
 export function PublicStorefront({ slug }) {
   const [state, setState] = useState("loading"); // loading | ready | not-found | error
-  const [store, setStore] = useState({ whatsapp: "", banner: "", intro: "", logo: "", sale: null, banners: [], announcement: "", faq: [] });
+  const [store, setStore] = useState({ name: "", whatsapp: "", banner: "", intro: "", logo: "", sale: null, banners: [], announcement: "", faq: [] });
   const [storeItems, setStoreItems] = useState([]);
   const [lightbox, setLightbox] = useState(null);
   const [search, setSearch] = useState("");
@@ -1365,8 +1371,8 @@ export function PublicStorefront({ slug }) {
   const [bagMsg, setBagMsg] = useState("");
   const [collections, setCollections] = useState([]);
   const saleCtx = { store: store.sale, collections };
+  const storeName = store.name || `@${slug}`;
 
-  useEffect(() => { document.title = `@${slug}`; }, [slug]);
   function loadTags() {
     setTagsError(false);
     publicApiRequest(`/tag_guide?select=*&user_id=eq.${tagOwnerRef.current}&published=eq.true&order=brand.asc`)
@@ -1377,7 +1383,7 @@ export function PublicStorefront({ slug }) {
   useEffect(() => {
     (async () => {
       try {
-        const sfRows = await publicApiRequest(`/storefronts?select=user_id,whatsapp_number,banner_url,intro,sale,banners,announcement,faq&slug=eq.${encodeURIComponent(slug)}`);
+        const sfRows = await publicApiRequest(`/storefronts?select=user_id,name,whatsapp_number,banner_url,intro,sale,banners,announcement,faq&slug=eq.${encodeURIComponent(slug)}`);
         const sf = sfRows && sfRows[0];
         if (!sf) { setState("not-found"); return; }
         const sess = loadStoredSession(); // your own signed-in visits are never counted
@@ -1387,7 +1393,7 @@ export function PublicStorefront({ slug }) {
           publicApiRequest(`/branding?select=logo_url&user_id=eq.${sf.user_id}`).catch(() => []),
           publicApiRequest(`/collections?select=id,title,description,cover_url,item_ids,position,sale&user_id=eq.${sf.user_id}&order=position.asc`).catch(() => []),
         ]);
-        setStore({ whatsapp: sf.whatsapp_number || "", banner: sf.banner_url || "", intro: sf.intro || "", logo: (brandingRows && brandingRows[0]?.logo_url) || "", sale: sf.sale || null, banners: Array.isArray(sf.banners) ? sf.banners : [], announcement: sf.announcement || "", faq: Array.isArray(sf.faq) ? sf.faq : [] });
+        setStore({ name: sf.name || "", whatsapp: sf.whatsapp_number || "", banner: sf.banner_url || "", intro: sf.intro || "", logo: (brandingRows && brandingRows[0]?.logo_url) || "", sale: sf.sale || null, banners: Array.isArray(sf.banners) ? sf.banners : [], announcement: sf.announcement || "", faq: Array.isArray(sf.faq) ? sf.faq : [] });
         setCollections((collectionRows || []).map(rowToCollection));
         setStoreItems((itemRows || []).map(rowToItem));
         tagOwnerRef.current = sf.user_id;
@@ -1405,7 +1411,12 @@ export function PublicStorefront({ slug }) {
 
   // keep the open product in sync with the URL hash, so product links are shareable and the back button works
   useEffect(() => {
-    const sync = () => setRoute(parseStoreHash());
+    const sync = () => {
+      const old = window.location.hash.match(/^#item=([A-Za-z0-9-]+)/); // an older link: move it to the product's own address
+      if (old) window.history.replaceState(null, "", itemPath(old[1]) + window.location.search);
+      setRoute(parseStoreHash());
+    };
+    if (window.location.hash.startsWith("#item=")) sync();
     window.addEventListener("popstate", sync);
     window.addEventListener("hashchange", sync);
     return () => { window.removeEventListener("popstate", sync); window.removeEventListener("hashchange", sync); };
@@ -1423,7 +1434,8 @@ export function PublicStorefront({ slug }) {
   }, [filteringNow]);
 
   const go = (hash) => {
-    window.history.pushState(null, "", window.location.pathname + window.location.search + hash);
+    const m = hash.match(/^#item=(.+)$/);
+    window.history.pushState(null, "", m ? itemPath(m[1]) + window.location.search : storeBase() + window.location.search + hash);
     setRoute(parseStoreHash());
     if (hash === "#shop") setTimeout(() => gridRef.current && gridRef.current.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     else window.scrollTo(0, 0);
@@ -1483,7 +1495,7 @@ export function PublicStorefront({ slug }) {
     shopperAccountsOpen().then(setAccountsOpen);
     checkoutIsOpen().then(setCheckoutOpen);
     const h = parseAuthHash(window.location.hash);
-    const clean = (hash) => { window.history.replaceState(null, "", window.location.pathname + window.location.search + hash); setRoute(parseStoreHash()); };
+    const clean = (hash) => { window.history.replaceState(null, "", storeBase() + window.location.search + hash); setRoute(parseStoreHash()); };
     if (h.error) { setAuthNote("That link has expired or isn't valid. Please request a new one."); clean("#login"); return; }
     if (h.type === "recovery" && h.accessToken) { setRecovery({ accessToken: h.accessToken, refreshToken: h.refreshToken }); clean("#reset"); return; }
     if (h.accessToken && ["signup", "magiclink", "email_change", "invite"].includes(h.type)) {
@@ -1497,10 +1509,10 @@ export function PublicStorefront({ slug }) {
       })();
     }
   }, []);
-  const openItem = (id) => { if (!window.location.hash.startsWith("#item=")) prevHashRef.current = window.location.hash; go(`#item=${id}`); };
+  const openItem = (id) => { if (!itemId) prevHashRef.current = window.location.hash; go(`#item=${id}`); };
   const closeItem = () => go(prevHashRef.current || "");
   const copyLink = async () => {
-    try { await navigator.clipboard.writeText(window.location.href); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch (e) { /* ignore */ }
+    try { await navigator.clipboard.writeText(window.location.origin + itemPath(itemId)); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch (e) { /* ignore */ }
   };
 
   const waDigits = (store.whatsapp || "").replace(/[^0-9]/g, "");
@@ -1509,7 +1521,7 @@ export function PublicStorefront({ slug }) {
   const [offerAmt, setOfferAmt] = useState("");
   const [offerText, setOfferText] = useState("");
   const offerMessage = (item, amt) => {
-    const link = `${window.location.origin}${window.location.pathname}#item=${item.id}`;
+    const link = window.location.origin + itemPath(item.id);
     return `Hi! I'd like to offer RM${amt} for "${productTitle(item)}"${item.sku ? ` (SKU ${item.sku})` : ""}.\n${link}`;
   };
   const openOffer = (item) => {
@@ -1522,7 +1534,7 @@ export function PublicStorefront({ slug }) {
   const waLink = (item) => {
     const sale = item && item.status !== "sold" ? saleFor(item, saleCtx) : null;
     const priceText = item ? (sale && sale.off > 0 ? `${fmtRM(sale.price)}, ${sale.offText}` : `RM${item.price || "?"}`) : "";
-    const msg = item ? `Hi! I'm interested in "${productTitle(item)}" (${priceText}) from your Ravuno storefront.` : "Hi! I have a question about your store.";
+    const msg = item ? `Hi! I'm interested in "${productTitle(item)}" (${priceText}) from ${storeName}.\n${window.location.origin}${itemPath(item.id)}` : "Hi! I have a question about your store.";
     return `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
   };
 
@@ -1552,6 +1564,7 @@ export function PublicStorefront({ slug }) {
   useEffect(() => { setVisibleCount(PAGE_SIZE); }, [listKey]);
 
   const selected = itemId ? storeItems.find((i) => String(i.id) === String(itemId)) : null;
+  useEffect(() => { if (state === "ready") document.title = selected ? `${productTitle(selected)} | ${storeName}` : storeName; }, [state, storeName, selected && selected.id]);
   const selectedPhotos = (selected && selected.photos) || [];
   const specRows = selected ? [
     ["Size", getDisplaySize(selected)],
@@ -1625,7 +1638,7 @@ export function PublicStorefront({ slug }) {
     const sale = sold ? null : saleFor(item, saleCtx);
     const onSale = !!sale && sale.off > 0;
     return (
-      <a key={item.id} href={`#item=${item.id}`} onClick={(e) => { e.preventDefault(); openItem(item.id); }}
+      <a key={item.id} href={itemPath(item.id)} onClick={(e) => { e.preventDefault(); openItem(item.id); }}
         className="block w-full" style={{ color: "inherit", textDecoration: "none" }}>
         <div className="relative overflow-hidden w-full" style={{ background: C.tile, aspectRatio: "1 / 1", border: `1px solid ${C.line}`, borderRadius: 6 }}>
           {item.photos && item.photos[0] ? (
@@ -1703,8 +1716,8 @@ export function PublicStorefront({ slug }) {
 
       <header className="sticky top-0 z-30 border-b" style={{ borderColor: C.line, background: C.bg }}>
         <div className="max-w-7xl mx-auto px-5 flex flex-wrap items-center">
-          <a href={window.location.pathname} onClick={(e) => { e.preventDefault(); go(""); }} className="order-1 block py-3" style={{ color: "inherit", textDecoration: "none" }}>
-            {store.logo ? <img src={store.logo} alt={slug} className="h-9 object-contain" /> : <span className="text-2xl" style={serif}>@{slug}</span>}
+          <a href={storeBase()} onClick={(e) => { e.preventDefault(); go(""); }} className="order-1 block py-3" style={{ color: "inherit", textDecoration: "none" }}>
+            {store.logo ? <img src={store.logo} alt={storeName} className="h-9 object-contain" /> : <span className="text-2xl" style={serif}>@{slug}</span>}
           </a>
           <div className="order-2 ml-auto md:order-3 flex items-center gap-5">
             <button data-nav-search="" aria-label="Search" onClick={() => { if (itemId || page !== "home") go(""); setTimeout(() => { scrollToGrid(); if (searchRef.current) searchRef.current.focus(); }, 120); }}><Search size={18} /></button>
@@ -1724,7 +1737,7 @@ export function PublicStorefront({ slug }) {
           </div>
           <nav className="order-3 w-full md:order-2 md:w-auto md:flex-1 md:justify-center flex items-center gap-7 overflow-x-auto pb-3 md:py-0 text-[12px] font-medium tracking-[0.06em] whitespace-nowrap">
             {navItems.map((n) => (
-              <a key={n.key} href={n.hash || window.location.pathname} onClick={(e) => { e.preventDefault(); go(n.hash); }}
+              <a key={n.key} href={storeBase() + n.hash} onClick={(e) => { e.preventDefault(); go(n.hash); }}
                 style={{ color: n.hot ? C.red : "inherit", textDecoration: "none", paddingBottom: 3, borderBottom: `1px solid ${activeNav === n.key ? (n.hot ? C.red : C.ink) : "transparent"}` }}>{n.label}</a>
             ))}
             {waDigits && <a href={waLink(null)} onClick={() => track("whatsapp", null)} target="_blank" rel="noreferrer" style={{ color: "inherit", textDecoration: "none", paddingBottom: 3, borderBottom: "1px solid transparent" }}>Contact</a>}
@@ -2176,13 +2189,13 @@ export function PublicStorefront({ slug }) {
       <footer className="border-t" style={{ borderColor: C.line }}>
         <div className="max-w-7xl mx-auto px-5 py-12 grid gap-10 md:grid-cols-[1.3fr_1fr_1fr_1fr]">
           <div>
-            {store.logo ? <img src={store.logo} alt={slug} className="h-9 object-contain mb-3" /> : <p className="text-3xl mb-3" style={serif}>@{slug}</p>}
+            {store.logo ? <img src={store.logo} alt={storeName} className="h-9 object-contain mb-3" /> : <p className="text-3xl mb-3" style={serif}>@{slug}</p>}
             <p className="text-sm max-w-[16rem]" style={{ color: C.muted }}>{store.intro || "Hand-picked second-hand pieces."}</p>
           </div>
           <div>
             <p className="text-[12px] font-semibold tracking-[0.12em] uppercase mb-4">Quick links</p>
             <ul className="space-y-2.5 text-sm" style={{ color: C.muted }}>
-              <li><a href={window.location.pathname} onClick={(e) => { e.preventDefault(); go(""); }} style={{ color: "inherit", textDecoration: "none" }}>Home</a></li>
+              <li><a href={storeBase()} onClick={(e) => { e.preventDefault(); go(""); }} style={{ color: "inherit", textDecoration: "none" }}>Home</a></li>
               {collections.length > 0 && <li><a href="#collections" onClick={(e) => { e.preventDefault(); go("#collections"); }} style={{ color: "inherit", textDecoration: "none" }}>Collections</a></li>}
               <li><a href="#faq" onClick={(e) => { e.preventDefault(); go("#faq"); }} style={{ color: "inherit", textDecoration: "none" }}>FAQ</a></li>
               {waDigits && <li><a href={waLink(null)} onClick={() => track("whatsapp", null)} target="_blank" rel="noreferrer" style={{ color: "inherit", textDecoration: "none" }}>Message us on WhatsApp</a></li>}

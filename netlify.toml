@@ -3,6 +3,10 @@
   publish = "dist"
   functions = "netlify/functions"
 
+# product photos in link previews are resized by Netlify, straight from our own photo folder
+[images]
+  remote_images = ['https://qixrcxwinvcwqddnvowq\.supabase\.co/storage/v1/object/public/product-photos/.*']
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

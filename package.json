@@ -14,7 +14,8 @@
     "lucide-react": "^0.383.0",
     "recharts": "^2.12.7",
     "xlsx": "^0.18.5",
-    "papaparse": "^5.4.1"
+    "papaparse": "^5.4.1",
+    "pngjs": "7.0.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",
