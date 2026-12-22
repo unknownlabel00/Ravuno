@@ -2,6 +2,7 @@ import React from "react";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, TrendingUp, Clock, Image as ImageIcon, X, Loader2, Search, Download, Star, Tag, Receipt, ShoppingBag, Percent, DollarSign, Eye, MessageCircle, Users, Link2 } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { CodeForm, CodeScreen, TwoStepSettings, pendingFactor } from "./TwoStep";
 import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // RAVUNO Vault Ledger tokens — bg: #0B0B0C  surface: #17171A  hairline: #2A2A2F  brass: #C9A567  ivory: #F2F0EA  muted: #8C8A85
@@ -2798,6 +2799,9 @@ export default function App() {
   const [forgotEmail, setForgotEmail] = useState("");
   const [forgotStatus, setForgotStatus] = useState("idle"); // idle | sending | sent | error
   const [recovery, setRecovery] = useState(null); // { accessToken, refreshToken } | null — set when the URL carries a password-recovery link
+  const [codeFactor, setCodeFactor] = useState(null); // the authenticator this sign-in still has to pass (2-step login)
+  const [recoveryFactor, setRecoveryFactor] = useState(null); // same, for a password reset link
+  const [showSecurity, setShowSecurity] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [recoveryStatus, setRecoveryStatus] = useState("idle"); // idle | saving | done | error
   const [recoveryError, setRecoveryError] = useState("");
@@ -2886,6 +2890,22 @@ export default function App() {
       }
     }
   }, []);
+
+  // 2-step login: a saved sign-in that never passed the code step has to do it now.
+  // If this check can't run (offline, expired token) the database still refuses access without the code.
+  useEffect(() => {
+    if (!session) { setCodeFactor(null); return; }
+    let alive = true;
+    pendingFactor(session).then((f) => { if (alive) setCodeFactor(f); }).catch(() => {});
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.access_token]);
+  useEffect(() => {
+    if (!recovery) { setRecoveryFactor(null); return; }
+    let alive = true;
+    pendingFactor({ access_token: recovery.accessToken }).then((f) => { if (alive) setRecoveryFactor(f); }).catch(() => {});
+    return () => { alive = false; };
+  }, [recovery?.accessToken]);
 
   // once signed in, load this user's items + transactions from Supabase
   useEffect(() => {
@@ -3014,6 +3034,7 @@ export default function App() {
     setAuthError(""); setAuthNotice(""); setAuthBusy(true);
     try {
       const data = await signInRequest(authEmail, authPassword);
+      setCodeFactor(await pendingFactor(data).catch(() => null));
       updateSession(data);
       setAuthPassword("");
     } catch (err) {
@@ -3053,6 +3074,7 @@ export default function App() {
 
   async function handleSignOut() {
     if (session) await signOutRequest(session);
+    setCodeFactor(null); setShowSecurity(false);
     updateSession(null);
     // clear every piece of account-specific state — otherwise, if the next account's first
     // fetch has even a brief hiccup, the previous account's data could still be sitting here
@@ -3774,6 +3796,12 @@ export default function App() {
           <h1 className="text-xl font-semibold mb-1 text-center" style={{ color: "#F2F0EA", fontFamily: "'Fraunces', serif" }}>Set a new password</h1>
           {recoveryStatus === "done" ? (
             <p className="text-sm text-center mt-4" style={{ color: "#C9A567" }}>Password updated — signing you in…</p>
+          ) : recoveryFactor ? (
+            <div className="mt-4">
+              <p className="text-sm mb-3 text-center" style={{ color: "#8C8A85" }}>First, enter the 6 digits from your authenticator app.</p>
+              <CodeForm session={{ access_token: recovery.accessToken }} factorId={recoveryFactor.id}
+                onDone={(next) => setRecovery({ accessToken: next.access_token, refreshToken: next.refresh_token })} />
+            </div>
           ) : (
             <form onSubmit={handleSetNewPassword} className="mt-4">
               <input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="New password" autoFocus
@@ -3860,8 +3888,13 @@ export default function App() {
     );
   }
 
+  if (codeFactor) {
+    return <CodeScreen session={session} factorId={codeFactor.id} onDone={(next) => { setCodeFactor(null); updateSession(next); }} onCancel={handleSignOut} />;
+  }
+
   return (
     <div className="min-h-screen w-full" style={{ background: "#0B0B0C", color: "#F2F0EA", fontFamily: "'Inter', sans-serif" }}>
+      {showSecurity && <TwoStepSettings session={session} onSession={updateSession} onClose={() => setShowSecurity(false)} />}
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
         .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
@@ -3870,7 +3903,10 @@ export default function App() {
 
       <header style={{ background: "#17171A", borderBottom: "1px solid #2A2A2F" }}>
         <div className="max-w-6xl mx-auto px-6 py-6 relative flex flex-col items-center gap-5">
-          <div className="absolute right-6 top-6 flex items-center gap-3">
+          <div className="absolute right-3 sm:right-6 top-6 flex items-center gap-2 sm:gap-3">
+            <button onClick={() => setShowSecurity(true)} className="text-xs font-medium" style={{ color: "#75726C" }}>
+              Security
+            </button>
             <button onClick={handleSignOut} className="text-xs font-medium" style={{ color: "#75726C" }}>
               Sign out
             </button>
