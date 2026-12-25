@@ -1697,6 +1697,7 @@ export function PublicStorefront({ slug }) {
   ].filter(([, v]) => v) : [];
   const related = selected ? [...available.filter((i) => i.id !== selected.id && shopCategoryOf(i) === shopCategoryOf(selected)), ...available.filter((i) => i.id !== selected.id && shopCategoryOf(i) !== shopCategoryOf(selected) && i.category === selected.category)].slice(0, 4) : [];
   const saleItems = available.map((i) => [i, saleFor(i, saleCtx)]).filter(([, x]) => x.off > 0).sort((x, y) => y[1].off / (Number(y[0].price) || 1) - x[1].off / (Number(x[0].price) || 1)).map(([i]) => i);
+  const saleRest = saleItems.filter((i) => !deals.some((d) => d.id === i.id)); // marked down, but not at the deal price
   const itemById = new Map(storeItems.map((i) => [String(i.id), i]));
   const collectionPieces = (c) => {
     const list = (c.itemIds || []).map((id) => itemById.get(String(id))).filter(Boolean);
@@ -1719,7 +1720,7 @@ export function PublicStorefront({ slug }) {
   const navItems = [
     { key: "home", label: "Shop", hash: "" },
     ...(collections.length ? [{ key: "collections", label: "Collections", hash: "#collections" }] : []),
-    { key: "sale", label: "Sale", hash: "#sale", hot: saleItems.length > 0 },
+    { key: "sale", label: "Sale", hash: "#sale", hot: saleItems.length > 0 || deals.length > 0 },
     ...(hasTags || page === "tags" ? [{ key: "tags", label: "Tag Guide", hash: "#tags" }] : []),
     { key: "faq", label: "FAQ", hash: "#faq" },
   ];
@@ -1821,6 +1822,8 @@ export function PublicStorefront({ slug }) {
     </div>
   ) : null;
 
+  // the deal pieces: on the front page for the ad, and in the Sale tab
+  const dealSection = deals.length > 0 ? <DealSection items={deals} price={promo.price} C={C} serif={serif} bagIds={bagIds} canAdd={checkoutOpen} onAdd={addDeal} onOpen={openItem} itemHref={itemPath} Photo={ShopPhoto} /> : null;
   return (
     <div className="min-h-screen w-full" style={{ background: C.bg, color: C.ink, fontFamily: "'Inter', sans-serif", overflowX: "clip" }}>
       {offerPopup}
@@ -1878,7 +1881,7 @@ export function PublicStorefront({ slug }) {
           {promo && <PromoHero promo={promo} C={C} serif={serif} onClick={() => { if (deals.length && !isFiltering && dealRef.current) dealRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); else scrollToGrid(); }} />}
           {promo && !isFiltering && (
             <div ref={dealRef} style={{ scrollMarginTop: 96 }}>
-              <DealSection items={deals} price={promo.price} C={C} serif={serif} bagIds={bagIds} canAdd={checkoutOpen} onAdd={addDeal} onOpen={openItem} itemHref={itemPath} Photo={ShopPhoto} />
+              {dealSection}
             </div>
           )}
           {!promo && <BannerCarousel slides={slides} target={slideTarget} />}
@@ -2092,7 +2095,14 @@ export function PublicStorefront({ slug }) {
           onWhatsApp={() => track("whatsapp", selected)} onCopyLink={copyLink} onOpenPhotos={(index) => setLightbox({ photos: selectedPhotos, index })} />
       )}
 
-      {state === "ready" && !itemId && page === "sale" && (
+      {state === "ready" && !itemId && page === "sale" && dealSection && (
+        <main>
+          <div className="max-w-7xl mx-auto px-5 pt-10"><h1 className="text-3xl" style={serif}>Sale</h1></div>
+          {dealSection}
+          {saleRest.length > 0 && <div className="max-w-7xl mx-auto px-5 pb-12 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-8">{saleRest.map(renderCard)}</div>}
+        </main>
+      )}
+      {state === "ready" && !itemId && page === "sale" && !dealSection && (
         <main className="max-w-6xl mx-auto px-5 py-10">
           <h1 className="text-3xl mb-1" style={serif}>Sale</h1>
           <p className="text-sm mb-8" style={{ color: C.muted }}>
