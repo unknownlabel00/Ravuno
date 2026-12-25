@@ -2,7 +2,6 @@ import React from "react";
 import { useState } from "react";
 import { ArrowRight, Check, Plus } from "lucide-react";
 import { fmtRM, getApparelSubcategory, getDisplaySize, isReserved, productTitle, saleFor } from "./shared";
-import { isFlaw } from "./ProductPage";
 
 // ---------- store promo ("RM30 dapat 3 baju"): hero, deal section and free-shipping bar ----------
 // Everything here only shows when a seller has turned the promo on in their Storefront tab.
@@ -56,7 +55,6 @@ export function DealSection({ items, price, C, serif, bagIds, canAdd, onAdd, onO
               <a href={itemHref(item.id)} onClick={(e) => { e.preventDefault(); onOpen(item.id); }} style={{ color: "inherit", textDecoration: "none" }}>
                 <div className="relative overflow-hidden w-full" style={{ background: C.tile, aspectRatio: "1 / 1", border: `1px solid ${C.line}`, borderRadius: 6 }}>
                   {item.photos && item.photos[0] && <Photo src={item.photos[0]} small alt={productTitle(item)} />}
-                  {isFlaw(item.remark) && <span data-deal-flaw="" className="absolute left-2 bottom-2 text-[12px] font-medium px-2 py-1" style={{ background: "rgba(12,12,12,0.85)", color: "#EDBE62", borderRadius: 4 }}>Ada sedikit cacat</span>}
                 </div>
                 <p className="text-sm font-medium truncate mt-2.5">{productTitle(item)}</p>
                 <p data-deal-facts="" className="text-[13px] mt-0.5" style={{ color: "#A8A49B" }}>{[sizeLabel(item), item.condition ? `Keadaan ${item.condition}/10` : ""].filter(Boolean).join(" · ")}</p>
