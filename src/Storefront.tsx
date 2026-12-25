@@ -2,6 +2,7 @@ import React from "react";
 import { useState, useEffect, useRef } from "react";
 import { ChevronRight, ChevronLeft, Image as ImageIcon, Search, ShoppingBag, User, ArrowRight, Shirt, Recycle, ShieldCheck, Truck, SlidersHorizontal } from "lucide-react";
 import { ProductPage } from "./ProductPage";
+import { DealSection, PromoBar, PromoHero, activePromo, dealPieces } from "./Promo";
 import { AUTH_URL, Lightbox, REST_URL, SHOP_CATEGORIES, SUPABASE_ANON_KEY, apiRequest, authRequest, checkoutIsOpen, fmtRM, fmtWhen, formatPhone, getDisplaySize, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, signInRequest, signOutRequest, smallPhoto, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // customers (shoppers) get their own session slot, so a customer login can never overwrite or become an admin login
@@ -1066,7 +1067,7 @@ function ShopperBag({ ui, shopper, bag, onReload, onRemove, onSession, onQuote, 
   );
 }
 
-function ShopperCheckout({ ui, shopper, bag, onReload, onSession, onQuote, onGuestPlace, accountsOpen, go }) {
+function ShopperCheckout({ ui, shopper, bag, onReload, onSession, onQuote, onGuestPlace, onPlaced, accountsOpen, go }) {
   const [f, setF] = useState(null); // null until the saved profile has loaded
   const [step, setStep] = useState("details");
   const [errors, setErrors] = useState({});
@@ -1126,11 +1127,13 @@ function ShopperCheckout({ ui, shopper, bag, onReload, onSession, onQuote, onGue
       try { platform = sessionStorage.getItem("ravuno_source") || "direct"; } catch (e) {}
       if (!shopper) {
         const placed = await onGuestPlace({ ...details, p_source: platform });
+        onPlaced();
         try { sessionStorage.setItem("ravuno_just_placed", placed.token); } catch (e) {}
         go(`#track=${placed.token}`);
         return;
       }
       const res = await apiRequest("/rpc/place_order", { method: "POST", body: JSON.stringify(details) }, shopper, onSession);
+      onPlaced();
       try { sessionStorage.setItem("ravuno_just_placed", res.order_id); } catch (e) {}
       try { await apiRequest("/rpc/set_order_source", { method: "POST", body: JSON.stringify({ p_order: res.order_id, p_source: platform }) }, shopper, onSession); } catch (e) { /* the order is placed either way */ }
       await onReload();
@@ -1358,7 +1361,7 @@ function ShopperOrdersSection({ ui, shopper, onSession, go }) {
   );
 }
 
-function ShopperPages({ page, slug, C, serif, shopper, open, checkoutOpen, bag, onReloadBag, onRemoveFromBag, onQuote, onGuestPlace, orderId, guestOrder, recovery, note, onSession, onSignOut, onRecoveryDone, go }) {
+function ShopperPages({ page, slug, C, serif, shopper, open, checkoutOpen, bag, onReloadBag, onRemoveFromBag, onQuote, onGuestPlace, onPlaced, orderId, guestOrder, recovery, note, onSession, onSignOut, onRecoveryDone, go }) {
   const ui = { C, serif, input: { border: `1px solid ${C.line}`, background: C.panel, color: C.ink, fontSize: 16, padding: "12px 14px", width: "100%", outline: "none", borderRadius: 0 } };
   const buying = page === "bag" || page === "checkout" || page === "order"; // open to everyone, with or without an account
   if (page === "order" && guestOrder) return <ShopperOrder key={orderId} ui={ui} shopper={null} guest orderId={orderId} onSession={onSession} go={go} />;
@@ -1379,7 +1382,7 @@ function ShopperPages({ page, slug, C, serif, shopper, open, checkoutOpen, bag, 
     }
     if (!shopper && page === "order") return <ShopperLogin ui={ui} go={go} onSession={onSession} note="Log in to see this order." returnTo={window.location.hash} />;
     if (page === "bag") return <ShopperBag ui={ui} shopper={shopper} bag={bag} onReload={onReloadBag} onRemove={onRemoveFromBag} onSession={onSession} onQuote={onQuote} go={go} />;
-    if (page === "checkout") return <ShopperCheckout key={shopper ? "account" : "guest"} ui={ui} shopper={shopper} bag={bag} onReload={onReloadBag} onSession={onSession} onQuote={onQuote} onGuestPlace={onGuestPlace} accountsOpen={open} go={go} />;
+    if (page === "checkout") return <ShopperCheckout key={shopper ? "account" : "guest"} ui={ui} shopper={shopper} bag={bag} onReload={onReloadBag} onSession={onSession} onQuote={onQuote} onGuestPlace={onGuestPlace} onPlaced={onPlaced} accountsOpen={open} go={go} />;
     return <ShopperOrder ui={ui} shopper={shopper} orderId={orderId} onSession={onSession} go={go} />;
   }
   const account = <ShopperAccount ui={ui} shopper={shopper} onSession={onSession} onSignOut={onSignOut} note={note} checkoutOpen={checkoutOpen} go={go} />;
@@ -1395,7 +1398,7 @@ const PAGE_SIZE = 24;
 
 export function PublicStorefront({ slug }) {
   const [state, setState] = useState("loading"); // loading | ready | not-found | error
-  const [store, setStore] = useState({ name: "", whatsapp: "", banner: "", intro: "", logo: "", sale: null, banners: [], announcement: "", faq: [] });
+  const [store, setStore] = useState({ promo: null, name: "", whatsapp: "", banner: "", intro: "", logo: "", sale: null, banners: [], announcement: "", faq: [] });
   const [storeItems, setStoreItems] = useState([]);
   const [lightbox, setLightbox] = useState(null);
   const [search, setSearch] = useState("");
@@ -1434,6 +1437,23 @@ export function PublicStorefront({ slug }) {
   const saleCtx = { store: store.sale, collections };
   const storeName = store.name || `@${slug}`;
 
+  // promo (off unless the seller turned it on)
+  const promo = store.promo;
+  const [dealGone, setDealGone] = useState(() => new Set()); // found out to be sold or held while adding
+  const dealRef = useRef(null);
+  const deals = promo ? dealPieces(storeItems, promo.price, saleCtx).filter((i) => !dealGone.has(String(i.id))) : [];
+  const bagIds = new Set((bag || []).map((b) => String(b.item_id)));
+  const bagTotal = (bag || []).filter((b) => b.available).reduce((n, b) => n + Number(b.final_price || 0), 0);
+  const freeMin = shipping && shipping.free_ship_min != null ? Number(shipping.free_ship_min) : 0;
+  const [dealMsg, setDealMsg] = useState("");
+  const addDeal = async (item) => {
+    setDealMsg("");
+    const res = await addToBag(item);
+    if (res === "gone") { setDealGone((cur) => new Set(cur).add(String(item.id))); setBagMsg(""); setDealMsg("Alamak, baju tu baru je diambil orang. Cuba pilih yang lain."); }
+    else if (res === "error") setDealMsg("Tak dapat tambah. Cuba sekali lagi.");
+  };
+  const showPromoBar = !!promo && state === "ready" && checkoutOpen && !["bag", "checkout", "order", "login", "signup", "forgot", "reset", "account"].includes(itemId ? "home" : page) && ((bagTotal > 0 && freeMin > 0) || (!!dealMsg && !itemId));
+
   function loadTags() {
     setTagsError(false);
     publicApiRequest(`/tag_guide?select=*&user_id=eq.${tagOwnerRef.current}&published=eq.true&order=brand.asc`)
@@ -1444,7 +1464,7 @@ export function PublicStorefront({ slug }) {
   useEffect(() => {
     (async () => {
       try {
-        const sfRows = await publicApiRequest(`/storefronts?select=user_id,name,whatsapp_number,banner_url,intro,sale,banners,announcement,faq&slug=eq.${encodeURIComponent(slug)}`);
+        const sfRows = await publicApiRequest(`/storefronts?select=user_id,name,whatsapp_number,banner_url,intro,sale,banners,announcement,faq,promo&slug=eq.${encodeURIComponent(slug)}`);
         const sf = sfRows && sfRows[0];
         if (!sf) { setState("not-found"); return; }
         const sess = loadStoredSession(); // your own signed-in visits are never counted
@@ -1454,7 +1474,7 @@ export function PublicStorefront({ slug }) {
           publicApiRequest(`/branding?select=logo_url&user_id=eq.${sf.user_id}`).catch(() => []),
           publicApiRequest(`/collections?select=id,title,description,cover_url,item_ids,position,sale&user_id=eq.${sf.user_id}&order=position.asc`).catch(() => []),
         ]);
-        setStore({ name: sf.name || "", whatsapp: sf.whatsapp_number || "", banner: sf.banner_url || "", intro: sf.intro || "", logo: (brandingRows && brandingRows[0]?.logo_url) || "", sale: sf.sale || null, banners: Array.isArray(sf.banners) ? sf.banners : [], announcement: sf.announcement || "", faq: Array.isArray(sf.faq) ? sf.faq : [] });
+        setStore({ promo: activePromo(sf.promo), name: sf.name || "", whatsapp: sf.whatsapp_number || "", banner: sf.banner_url || "", intro: sf.intro || "", logo: (brandingRows && brandingRows[0]?.logo_url) || "", sale: sf.sale || null, banners: Array.isArray(sf.banners) ? sf.banners : [], announcement: sf.announcement || "", faq: Array.isArray(sf.faq) ? sf.faq : [] });
         setCollections((collectionRows || []).map(rowToCollection));
         setStoreItems((itemRows || []).map(rowToItem));
         tagOwnerRef.current = sf.user_id;
@@ -1520,6 +1540,15 @@ export function PublicStorefront({ slug }) {
     saveGuestList(GUEST_BAG_KEY, []); setBag([]);
     return placed;
   };
+  // counted once per purchase, however often they go back and forth
+  const CHECKOUT_KEY = `rvn_checkout_${slug}`;
+  const orderPlaced = () => { track("order", null); try { sessionStorage.removeItem(CHECKOUT_KEY); } catch (e) {} };
+  const bagSize = bag ? bag.length : 0;
+  useEffect(() => {
+    if (state !== "ready" || page !== "checkout" || !bagSize) return;
+    try { if (sessionStorage.getItem(CHECKOUT_KEY)) return; sessionStorage.setItem(CHECKOUT_KEY, "1"); } catch (e) { /* storage blocked: still count it */ }
+    track("checkout", null);
+  }, [state, page, bagSize > 0]);
   const loadBag = async () => {
     if (!shopper) return loadGuestBag(guestList(GUEST_BAG_KEY));
     try { const items = await rpc("cart_get"); setBag(items || []); return items; } catch (e) { return null; }
@@ -1528,21 +1557,27 @@ export function PublicStorefront({ slug }) {
     if (!shopper) { const left = guestList(GUEST_BAG_KEY).filter((x) => x !== String(id)); saveGuestList(GUEST_BAG_KEY, left); await loadGuestBag(left); return; }
     try { setBag(await rpc("cart_remove", { p_item: id })); } catch (e) {}
   };
-  const addToBag = async (item) => {
+  // one at a time: quick taps on several pieces must not overwrite each other's bag. Resolves to "ok", "gone" or "error".
+  const addQueue = useRef(Promise.resolve());
+  const addToBag = (item) => { const run = addQueue.current.then(() => addOne(item)); addQueue.current = run.catch(() => {}); return run; };
+  const addOne = async (item) => {
     setBagMsg("");
+    const id = String(item.id);
     if (!shopper) {
-      const id = String(item.id), before = guestList(GUEST_BAG_KEY);
-      if (!before.includes(id) && before.length >= 20) { setBagMsg("Your bag is full (20 pieces max)."); return; }
+      const before = guestList(GUEST_BAG_KEY);
+      if (!before.includes(id) && before.length >= 20) { setBagMsg("Your bag is full (20 pieces max)."); return "error"; }
       const ids = before.includes(id) ? before : [...before, id];
       try {
         const items = (await guestRpc("guest_cart", { p_items: ids })) || [];
         const it = items.find((x) => String(x.item_id) === id);
-        if (!it || !it.available) { setBagMsg(it && it.reason === "reserved" ? "Someone is holding this piece right now. It may come back if they don't pay." : it && it.reason === "sold" ? "Sorry, this piece has just sold." : "This piece isn't available."); return; }
+        if (!it || !it.available) { setBagMsg(it && it.reason === "reserved" ? "Someone is holding this piece right now. It may come back if they don't pay." : it && it.reason === "sold" ? "Sorry, this piece has just sold." : "This piece isn't available."); return "gone"; }
         saveGuestList(GUEST_BAG_KEY, ids); setBag(items);
-      } catch (e) { setBagMsg(e.message || "We couldn't add that piece."); }
-      return;
+        if (!before.includes(id)) track("bag", item);
+        return "ok";
+      } catch (e) { setBagMsg(e.message || "We couldn't add that piece."); return "error"; }
     }
-    try { setBag(await rpc("cart_add", { p_item: item.id })); } catch (e) { setBagMsg(e.message || "We couldn't add that piece."); }
+    try { setBag(await rpc("cart_add", { p_item: item.id })); track("bag", item); return "ok"; }
+    catch (e) { const m = e.message || "We couldn't add that piece."; setBagMsg(m); return /sold|holding|available/i.test(m) ? "gone" : "error"; }
   };
   const shopperId = shopper && shopper.user ? shopper.user.id : null;
   // saved pieces: one row per shopper and piece; the database only lets each shopper see and change their own rows
@@ -1651,6 +1686,8 @@ export function PublicStorefront({ slug }) {
 
   const selected = itemId ? storeItems.find((i) => String(i.id) === String(itemId)) : null;
   useEffect(() => { if (state === "ready") document.title = selected ? `${productTitle(selected)} | ${storeName}` : storeName; }, [state, storeName, selected && selected.id]);
+  const buyBarOnPhone = !!selected && selected.status !== "sold" && !isReserved(selected); // the product page's own bar at the bottom
+  const promoBar = showPromoBar ? <PromoBar total={freeMin > 0 ? bagTotal : 0} min={freeMin} C={{ bg: "#0C0C0C", ink: "#F2F0EA", line: "#2B2B2B", red: "#E8694F" }} onBag={() => go("#bag")} message={itemId ? "" : dealMsg} /> : null;
   const selectedPhotos = (selected && selected.photos) || [];
   const specRows = selected ? [
     ["Colour", [selected.colour, selected.colourCondition ? `(${selected.colourCondition}/10)` : ""].filter(Boolean).join(" ")],
@@ -1832,14 +1869,20 @@ export function PublicStorefront({ slug }) {
 
       {state === "ready" && !itemId && ["login", "signup", "forgot", "reset", "account", "bag", "checkout", "order"].includes(page) && (
         <ShopperPages page={page} slug={slug} C={C} serif={serif} shopper={shopper} open={accountsOpen} recovery={recovery} note={authNote}
-          checkoutOpen={checkoutOpen} bag={bag} onReloadBag={loadBag} onRemoveFromBag={removeFromBag} onQuote={quoteBag} onGuestPlace={placeGuestOrder} orderId={route.order} guestOrder={!!route.guest}
+          checkoutOpen={checkoutOpen} bag={bag} onReloadBag={loadBag} onRemoveFromBag={removeFromBag} onQuote={quoteBag} onGuestPlace={placeGuestOrder} onPlaced={orderPlaced} orderId={route.order} guestOrder={!!route.guest}
           onSession={onShopperSession} onSignOut={onShopperSignOut} onRecoveryDone={() => setRecovery(null)} go={go} />
       )}
 
       {state === "ready" && !itemId && page === "home" && (
         <main>
-          <BannerCarousel slides={slides} target={slideTarget} />
-          {slides.length === 0 && (
+          {promo && <PromoHero promo={promo} C={C} serif={serif} onClick={() => { if (deals.length && !isFiltering && dealRef.current) dealRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); else scrollToGrid(); }} />}
+          {promo && !isFiltering && (
+            <div ref={dealRef} style={{ scrollMarginTop: 96 }}>
+              <DealSection items={deals} price={promo.price} C={C} serif={serif} bagIds={bagIds} canAdd={checkoutOpen} onAdd={addDeal} onOpen={openItem} itemHref={itemPath} Photo={ShopPhoto} />
+            </div>
+          )}
+          {!promo && <BannerCarousel slides={slides} target={slideTarget} />}
+          {!promo && slides.length === 0 && (
             <section className="px-5 py-16 md:py-24 border-b" style={{ borderColor: C.line, background: "linear-gradient(135deg, #1b1b1b, #0c0c0c)" }}>
               <div className="max-w-7xl mx-auto">
                 <h1 className="text-5xl md:text-7xl leading-none mb-4" style={serif}>{store.logo ? slug : `@${slug}`}</h1>
@@ -1866,7 +1909,7 @@ export function PublicStorefront({ slug }) {
                   return (
                     <button key={cat} data-shop-category={cat} onClick={() => pickCategory(cat)} aria-label={`Shop ${shopCategoryLabel(cat)}`}
                       className="relative overflow-hidden text-left" style={{ aspectRatio: "1 / 1.05", background: C.tile, border: `1px solid ${C.line}`, borderRadius: 6 }}>
-                      {sample && <ShopPhoto src={sample.photos[0]} small eager />}
+                      {sample && <ShopPhoto src={sample.photos[0]} small eager={!promo} />}
                       <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-3 py-2.5" style={{ background: "rgba(12,12,12,0.8)" }}>
                         <span className="text-[11px] font-semibold tracking-[0.1em] uppercase truncate">{shopCategoryLabel(cat)}</span>
                         <ArrowRight size={12} className="shrink-0" />
@@ -1902,7 +1945,7 @@ export function PublicStorefront({ slug }) {
             <section className="max-w-7xl mx-auto px-5 pb-14">
               {sectionTitle("New arrivals")}
               <div className="flex gap-4 overflow-x-auto pb-2">
-                {newArrivals.map((item, i) => <div key={item.id} className="w-40 sm:w-56 shrink-0">{renderCard(item, i)}</div>)}
+                {newArrivals.map((item, i) => <div key={item.id} className="w-40 sm:w-56 shrink-0">{renderCard(item, promo ? undefined : i)}</div>)}
               </div>
             </section>
           )}
@@ -2043,7 +2086,7 @@ export function PublicStorefront({ slug }) {
       )}
       {state === "ready" && selected && (
         <ProductPage key={selected.id} item={selected} C={C} serif={serif} sale={selSale} reserved={selReserved} inBag={selInBag} bagMsg={bagMsg}
-          checkoutOpen={checkoutOpen} waHref={waDigits ? waLink(selected) : ""} shipping={shipping} saved={favIds.has(String(selected.id))} details={specRows}
+          topBar={promoBar} checkoutOpen={checkoutOpen} waHref={waDigits ? waLink(selected) : ""} shipping={shipping} saved={favIds.has(String(selected.id))} details={specRows}
           related={related} relatedTitle={related.length > 0 && related.every((i) => shopCategoryOf(i) === shopCategoryOf(selected)) ? `More ${shopCategoryLabel(shopCategoryOf(selected))}` : "You may also like"} renderCard={renderCard} copied={copied}
           onBack={closeItem} onAddToBag={() => addToBag(selected)} onViewBag={() => go("#bag")} onSave={() => toggleFav(selected.id)} onOffer={() => openOffer(selected)}
           onWhatsApp={() => track("whatsapp", selected)} onCopyLink={copyLink} onOpenPhotos={(index) => setLightbox({ photos: selectedPhotos, index })} />
@@ -2176,8 +2219,16 @@ export function PublicStorefront({ slug }) {
         </div>
       </footer>
 
+      {promoBar && (
+        <>
+          <div aria-hidden="true" className={buyBarOnPhone ? "h-40 md:h-20" : "h-24"} />
+          <div data-promo-fixed="" className={`${buyBarOnPhone ? "hidden md:block" : ""} fixed bottom-0 inset-x-0 z-40 px-5 pt-2.5 border-t`} style={{ background: "#141414", borderColor: C.line, paddingBottom: "calc(10px + env(safe-area-inset-bottom, 0px))" }}>
+            <div className="max-w-7xl mx-auto">{promoBar}</div>
+          </div>
+        </>
+      )}
       {lightbox && (
-        <Lightbox photos={lightbox.photos} index={lightbox.index} onIndexChange={(idx) => { setLightbox((lb) => ({ ...lb, index: idx })); setPhotoIdx(idx); }} onClose={() => setLightbox(null)} />
+        <Lightbox photos={lightbox.photos} index={lightbox.index} onIndexChange={(idx) => { setLightbox((lb) => ({ ...lb, index: idx })); }} onClose={() => setLightbox(null)} />
       )}
     </div>
   );
@@ -2220,6 +2271,12 @@ function detectTrafficSource() {
   return "direct";
 }
 
+// where this visit came from: remembered for the whole visit, so later events and the order match the first one
+function visitSource() {
+  try { const s = sessionStorage.getItem("ravuno_source"); if (s) return s; } catch (e) { /* storage blocked: work it out again */ }
+  return detectTrafficSource();
+}
+
 function detectDevice() {
   const ua = (typeof navigator !== "undefined" && navigator.userAgent) || "";
   if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
@@ -2235,7 +2292,7 @@ function trackStorefrontEvent(storeUserId, type, item) {
       body: JSON.stringify({
         store_user_id: storeUserId, event_type: type,
         item_id: item ? String(item.id) : null, item_title: item ? productTitle(item).slice(0, 200) : null,
-        source: detectTrafficSource(), device: detectDevice(), visitor_id: getVisitorId(),
+        source: visitSource(), device: detectDevice(), visitor_id: getVisitorId(),
       }),
     }).catch(() => {});
   } catch (e) { /* tracking must never break the page */ }

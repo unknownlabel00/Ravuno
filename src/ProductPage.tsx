@@ -65,7 +65,7 @@ function SmallPhoto({ src, alt = "" }) {
     onError={(e) => { const el = e.currentTarget; if (!el.dataset.full) { el.dataset.full = "1"; el.src = src; } }} />;
 }
 
-export function ProductPage({ item, C, serif, sale, reserved, inBag, bagMsg, checkoutOpen, waHref, shipping, saved, details, related, relatedTitle, renderCard, copied,
+export function ProductPage({ item, C, serif, sale, reserved, inBag, bagMsg, topBar, checkoutOpen, waHref, shipping, saved, details, related, relatedTitle, renderCard, copied,
   onBack, onAddToBag, onViewBag, onSave, onOffer, onWhatsApp, onCopyLink, onOpenPhotos }) {
   const [photoIdx, setPhotoIdx] = useState(0);
   const touchX = useRef(null);
@@ -260,6 +260,7 @@ export function ProductPage({ item, C, serif, sale, reserved, inBag, bagMsg, che
 
       {buyable && (checkoutOpen || waHref) && (
         <div data-sticky-buy="" className="md:hidden fixed bottom-0 inset-x-0 z-40 px-5 pt-3 border-t" style={{ background: C.bg, borderColor: C.line, paddingBottom: "calc(14px + env(safe-area-inset-bottom, 0px))" }}>
+          {topBar && <div className="pb-2.5 mb-3 border-b" style={{ borderColor: C.line }}>{topBar}</div>}
           {bagMsg && <p role="alert" className="text-sm mb-2 text-center" style={{ color: C.red }}>{bagMsg}</p>}
           <div className="flex items-center gap-3">
             <p className="shrink-0 text-[26px] leading-none" style={{ ...serif, color: onSale ? C.red : C.ink }}>{price > 0 ? fmtRM(price) : "RM?"}</p>

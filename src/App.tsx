@@ -2,6 +2,7 @@ import React from "react";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, TrendingUp, Clock, Image as ImageIcon, X, Loader2, Search, Download, Star, Tag, Receipt, ShoppingBag, Percent, DollarSign, Eye, MessageCircle, Users, Link2 } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
+import { dealPieces } from "./Promo";
 import { CodeForm, CodeScreen, TwoStepSettings, pendingFactor } from "./TwoStep";
 import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
@@ -1836,6 +1837,49 @@ function AnnouncementCard({ storefront, onSave }) {
   );
 }
 
+// the storefront promo: a headline, a deal section and a free-shipping bar. Off until the seller turns it on.
+function PromoCard({ storefront, items, collections, onSave }) {
+  const from = (p) => ({ on: !!(p && p.on), headline: (p && p.headline) || "", subtext: (p && p.subtext) || "", button: (p && p.button) || "", price: p && p.price != null ? String(p.price) : "" });
+  const [d, setD] = useState(() => from(storefront.promo));
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => { setD(from(storefront.promo)); }, [JSON.stringify(storefront.promo || null)]);
+  const set = (k) => (e) => { const v = e.target.value; setD((p) => ({ ...p, [k]: v })); };
+  const price = Math.round(Number(d.price) * 100) / 100;
+  const matches = price > 0 ? dealPieces(items, price, { store: storefront.sale, collections }).length : 0;
+  const save = async (on) => {
+    if (on && !d.headline.trim()) { setError("Add a headline first."); return; }
+    if (on && !(price > 0)) { setError("Add a deal price first."); return; }
+    setError(""); setStatus("saving");
+    const promo = { on, headline: d.headline.trim(), subtext: d.subtext.trim(), button: d.button.trim(), price: price > 0 ? price : null };
+    const ok = await onSave({ promo }, { promo });
+    setStatus(ok ? "saved" : ""); if (!ok) setError("Couldn't save. Try again.");
+    setTimeout(() => setStatus(""), 1500);
+  };
+  const field = (k, label, max, placeholder, extra = {}) => (
+    <label className="block mb-3">
+      <span className="block text-[10px] mb-1 uppercase tracking-wide" style={{ color: "#75726C" }}>{label}</span>
+      <input data-promo-field={k} value={d[k]} onChange={set(k)} maxLength={max} placeholder={placeholder} className="w-full px-3 py-2 rounded-lg border text-sm outline-none" style={OWNER_INPUT} {...extra} />
+    </label>
+  );
+  return (
+    <div data-promo-card="" className="rounded-xl border p-5" style={OWNER_CARD}>
+      <div className="flex items-center justify-between gap-3 mb-2">
+        <h2 className="text-sm font-semibold" style={OWNER_H2}>Promo</h2>
+        <button data-promo-toggle="" role="switch" aria-checked={d.on} onClick={() => save(!d.on)} disabled={status === "saving"} className="text-xs font-semibold px-4 py-2 rounded-lg border" style={{ borderColor: d.on ? "#C9A567" : "#2A2A2F", color: d.on ? "#C9A567" : "#8C8A85" }}>{d.on ? "On · tap to turn off" : "Off · tap to turn on"}</button>
+      </div>
+      <p className="text-xs mb-4" style={{ color: "#8C8A85" }}>Puts your offer at the top of your shop (in place of your banner), then every piece at the deal price, plus a bar that shows how close the customer is to free shipping.</p>
+      {field("headline", "Headline", 60, "RM30 DAPAT 3 BAJU")}
+      {field("subtext", "Subtext", 160, "Pos percuma seluruh Malaysia.")}
+      {field("button", "Button text", 30, "Pilih 3 baju")}
+      {field("price", "Deal price (RM)", 8, "10", { inputMode: "decimal" })}
+      {price > 0 && <p data-promo-matches="" className="text-xs mb-3" style={{ color: matches ? "#8C8A85" : "#C9695E" }}>{matches === 1 ? "1 piece is" : `${matches} pieces are`} at {fmtRM(price)} right now.{matches ? "" : " The deal section stays hidden until there is one."}</p>}
+      {error && <p role="alert" className="text-xs mb-3" style={{ color: "#C9695E" }}>{error}</p>}
+      <button data-promo-save="" onClick={() => save(d.on)} disabled={status === "saving"} className="text-xs font-semibold px-4 py-2 rounded-lg" style={{ background: "#C9A567", color: "#0B0B0C" }}>{status === "saving" ? "Saving…" : status === "saved" ? "Saved ✓" : "Save"}</button>
+    </div>
+  );
+}
+
 const LINK_CHOICES = [["", "No link"], ["shop", "Shop (all pieces)"], ["sale", "Sale page"], ["faq", "FAQ page"], ["collections", "All collections"]];
 
 function BannerSlidesCard({ storefront, items, collections, onSaveBanners, onUploadImage }) {
@@ -2221,9 +2265,17 @@ function buildAnalytics({ events, txns, items, purchases, mode, cursor }) {
   const dow = Array(7).fill(0), hours = Array(24).fill(0);
   let visits = 0, productViews = 0, whatsapp = 0;
   const productEntry = (e) => (products[e.item_id] = products[e.item_id] || { name: e.item_title || "Item", views: 0, taps: 0 });
+  const buying = {}; // per source: different people who visited, added to the bag, started checkout and ordered
+  let nameless = 0;
   for (const e of events || []) {
     const d = new Date(e.created_at);
     if (!inRange(d)) continue;
+    const step = { view: "visited", bag: "bag", checkout: "checkout", order: "ordered" }[e.event_type];
+    if (step) {
+      const src = e.source || "direct";
+      const b = (buying[src] = buying[src] || { visited: new Set(), bag: new Set(), checkout: new Set(), ordered: new Set() });
+      b[step].add(e.visitor_id || `?${nameless++}`);
+    }
     const row = rows[idx(d)];
     if (e.event_type === "view") {
       visits++; row.visits++;
@@ -2304,6 +2356,8 @@ function buildAnalytics({ events, txns, items, purchases, mode, cursor }) {
       { name: "Opened a piece", value: openers.size, label: `${openers.size} · ${pct(openers.size, visitors.size)}%` },
       { name: "Tapped WhatsApp", value: tappers.size, label: `${tappers.size} · ${pct(tappers.size, visitors.size)}%` },
     ],
+    buying: Object.entries(buying).map(([name, b]) => ({ name: name === "meta_ads" ? "Meta ads" : pretty(name), visited: b.visited.size, bag: b.bag.size, checkout: b.checkout.size, ordered: b.ordered.size }))
+      .sort((a, b) => b.ordered - a.ordered || b.visited - a.visited).slice(0, 10),
     sources: byValue(sources).map((s) => ({ name: pretty(s.name), value: s.value, label: `${s.value} · ${pct(s.value, visits)}%` })),
     devices: byValue(devices).map((s) => ({ name: deviceNames[s.name] || pretty(s.name), value: s.value, label: `${s.value} · ${pct(s.value, visits)}%` })),
     dow: ANALYTICS_DOW.map((label, i) => ({ label, count: dow[i] })),
@@ -2470,6 +2524,17 @@ function AnalyticsTab({ session, updateSession, storefront, items, txns, purchas
 
       <AnalyticsCard title="Visitor funnel" hint="Of the people who visited, how many opened a piece and how many reached out.">
         <BarList rows={data.funnel} />
+      </AnalyticsCard>
+
+      <AnalyticsCard title="Who buys, by source" hint="Different people from each source, and how far they got. Bag, checkout and order are counted from 25 Dec 2026.">
+        {data.buying.length === 0 ? <p className="text-xs" style={{ color: "#75726C" }}>Nothing yet.</p> : (
+          <table data-buying="" className="w-full text-xs" style={{ borderCollapse: "collapse", color: "#F2F0EA" }}>
+            <thead><tr style={{ color: "#8C8A85" }}>{["Source", "Visited", "Bag", "Checkout", "Ordered"].map((h, i) => <th key={h} className={`font-medium py-2 ${i ? "text-right" : "text-left"}`}>{h}</th>)}</tr></thead>
+            <tbody>{data.buying.map((b) => (
+              <tr key={b.name} style={{ borderTop: "1px solid #232327" }}><td className="py-2 pr-2" style={{ overflowWrap: "anywhere" }}>{b.name}</td>{[b.visited, b.bag, b.checkout, b.ordered].map((n, i) => <td key={i} className="py-2 text-right" style={{ fontFamily: "'IBM Plex Mono', monospace", color: i === 3 && n ? "#C9A567" : "inherit" }}>{n}</td>)}</tr>
+            ))}</tbody>
+          </table>
+        )}
       </AnalyticsCard>
 
       <AnalyticsCard title="Where visitors come from" hint="Detected automatically from Threads, Instagram, Facebook and so on, or from a tracked link.">
@@ -2654,6 +2719,7 @@ function StorefrontTab({ storefront, onSaveStorefront, storefrontSaving, storefr
 
       {storefront && (
         <>
+          <PromoCard storefront={storefront} items={items} collections={collections} onSave={onSaveFields} />
           <AnnouncementCard storefront={storefront} onSave={onSaveFields} />
           <BannerSlidesCard storefront={storefront} items={items} collections={collections} onSaveBanners={onSaveBanners} onUploadImage={onUploadImage} />
           <CollectionsCard collections={collections} items={items} onSave={onSaveCollection} onDelete={onDeleteCollection} onUploadImage={onUploadImage} />
@@ -2947,7 +3013,7 @@ export default function App() {
         if (purchaseRows !== null) setPurchases((purchaseRows || []).map(rowToPurchase));
         if (storefrontRows !== null) {
           const sfRow = storefrontRows && storefrontRows[0];
-          setStorefront(sfRow ? { slug: sfRow.slug, name: sfRow.name || "", whatsappNumber: sfRow.whatsapp_number || "", bannerUrl: sfRow.banner_url || "", intro: sfRow.intro || "", sale: sfRow.sale || null, banners: Array.isArray(sfRow.banners) ? sfRow.banners : [], announcement: sfRow.announcement || "", faq: Array.isArray(sfRow.faq) ? sfRow.faq : [] } : null);
+          setStorefront(sfRow ? { promo: sfRow.promo || null, slug: sfRow.slug, name: sfRow.name || "", whatsappNumber: sfRow.whatsapp_number || "", bannerUrl: sfRow.banner_url || "", intro: sfRow.intro || "", sale: sfRow.sale || null, banners: Array.isArray(sfRow.banners) ? sfRow.banners : [], announcement: sfRow.announcement || "", faq: Array.isArray(sfRow.faq) ? sfRow.faq : [] } : null);
         }
         if (collectionRows !== null) setCollections((collectionRows || []).map(rowToCollection));
         if (customerRows !== null) setCustomers((customerRows || []).map(rowToCustomer));
