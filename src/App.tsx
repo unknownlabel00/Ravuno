@@ -4,6 +4,7 @@ import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, T
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { dealPieces } from "./Promo";
 import { CodeForm, CodeScreen, TwoStepSettings, pendingFactor } from "./TwoStep";
+import { CrossListKit, KIT_PLATFORMS, PlatformBadges, TIERS, expectedPlatforms, isListedOn, itemTier, stillUpOn, withPlatform } from "./CrossListKit";
 import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // RAVUNO Vault Ledger tokens — bg: #0B0B0C  surface: #17171A  hairline: #2A2A2F  brass: #C9A567  ivory: #F2F0EA  muted: #8C8A85
@@ -74,6 +75,7 @@ function itemToRow(item, userId) {
     show_on_storefront: item.showOnStorefront ?? false,
     featured: item.featured ?? false,
     sale: item.sale ?? null,
+    tier: item.tier || null,
   };
 }
 
@@ -991,12 +993,12 @@ function downloadAllPhotos(item) {
 }
 
 // ---------- small UI atoms ----------
-function CopyButton({ text, label = "Copy" }) {
+function CopyButton({ text, label = "Copy", onCopied = undefined }) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       onClick={async () => {
-        try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+        try { await navigator.clipboard.writeText(text); setCopied(true); onCopied?.(); setTimeout(() => setCopied(false), 1500); }
         catch (e) { setCopied(false); }
       }}
       className="flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors"
@@ -2860,7 +2862,7 @@ const emptyForm = {
   title: "", titleTouched: false,
   category: "", itemType: "",
   brand: "", condition: "", colour: "", colourCondition: "", remark: "", pattern: "", cost: "", price: "", sku: "", skuAuto: true,
-  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false,
+  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false, tier: "",
 };
 
 export default function App() {
@@ -2927,6 +2929,7 @@ export default function App() {
   const [paidInput, setPaidInput] = useState(""); // what the customer really paid (blank = the amount worked out below)
   const [ledgerSearch, setLedgerSearch] = useState("");
   const [ledgerStatusFilter, setLedgerStatusFilter] = useState("all"); // all | listed | sold
+  const [ledgerPlatformFilter, setLedgerPlatformFilter] = useState(""); // "" | not-carousell | not-facebook | not-grailed | takedown
   const [bulkSelectMode, setBulkSelectMode] = useState(false);
   const [bulkSelectedIds, setBulkSelectedIds] = useState(() => new Set());
   const [bulkUpdating, setBulkUpdating] = useState(false);
@@ -3213,6 +3216,7 @@ export default function App() {
           cost: draft.cost === "" ? null : draft.cost, price: draft.price === "" ? null : draft.price, sku: draft.sku || null,
           attributes: draft.attributes || {}, custom_attributes: draft.customAttributes || [], photos: uploadedPhotos,
           show_on_storefront: draft.showOnStorefront ?? false,
+          tier: draft.tier || null,
         };
         const [updated] = await apiRequest(`/items?id=eq.${editingId}`, { method: "PATCH", body: JSON.stringify(editRow) }, session, updateSession);
         const updatedItem = rowToItem(updated);
@@ -3239,7 +3243,7 @@ export default function App() {
       brand: item.brand || "", condition: item.condition || "", colour: item.colour || "", colourCondition: item.colourCondition || "",
       remark: item.remark || "", pattern: item.pattern || "", cost: item.cost ?? "", price: item.price ?? "", sku: item.sku || "", skuAuto: false,
       photos: item.photos || [], attributes: item.attributes || {}, customAttributes: item.customAttributes || [],
-      showOnStorefront: item.showOnStorefront ?? false,
+      showOnStorefront: item.showOnStorefront ?? false, tier: item.tier || "",
     });
     setEditingId(item.id);
     setTab("crosslist");
@@ -3360,6 +3364,28 @@ export default function App() {
   async function toggleItemFeatured(id, next) {
     setItems((prev) => prev.map((i) => (i.id === id ? { ...i, featured: next } : i)));
     try { await apiRequest(`/items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ featured: next }) }, session, updateSession); }
+    catch (e) { setSaveError(true); }
+  }
+
+  // ticks (or unticks) a marketplace for an item; the stored value is the day it was ticked
+  async function setItemPlatform(id, platformId, on) {
+    const current = items.find((i) => i.id === id);
+    if (!current) return;
+    const next = withPlatform(current.listedPlatforms, platformId, on);
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, listedPlatforms: withPlatform(i.listedPlatforms, platformId, on) } : i)));
+    try { await apiRequest(`/items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ listed_platforms: next }) }, session, updateSession); }
+    catch (e) { setSaveError(true); }
+  }
+
+  // copying a marketplace's text ticks it as listed there (Carousell, Facebook, Grailed only; never for sold items)
+  function markCopied(item, platformId) {
+    if (item.status === "sold" || !KIT_PLATFORMS.some((k) => k.id === platformId) || isListedOn(item, platformId)) return;
+    setItemPlatform(item.id, platformId, true);
+  }
+
+  async function setItemTier(id, tier) {
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, tier } : i)));
+    try { await apiRequest(`/items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ tier: tier || null }) }, session, updateSession); }
     catch (e) { setSaveError(true); }
   }
 
@@ -3749,6 +3775,12 @@ export default function App() {
     if (f === "listed") base = base.filter((i) => i.status !== "sold");
     if (f === "sold") base = base.filter((i) => i.status === "sold");
     if (f === "dupes") base = base.filter((i) => skuDupIds.has(i.id)).sort((a, b) => (Number(skuNumber(a.sku)) || 0) - (Number(skuNumber(b.sku)) || 0) || String(a.sku).localeCompare(String(b.sku)));
+    // "not on X" only looks at unsold items that are meant to go there (C tier skips Grailed)
+    if (ledgerPlatformFilter.startsWith("not-")) {
+      const pid = ledgerPlatformFilter.slice(4);
+      base = base.filter((i) => i.status !== "sold" && expectedPlatforms(i).includes(pid) && !isListedOn(i, pid));
+    }
+    if (ledgerPlatformFilter === "takedown") base = base.filter((i) => stillUpOn(i).length > 0);
     if (!q) return base;
     return base.filter((i) =>
       (i.sku || "").toLowerCase().includes(q) ||
@@ -3758,7 +3790,13 @@ export default function App() {
       productTitle(i).toLowerCase().includes(q) ||
       (i.status || "").toLowerCase().includes(q)
     );
-  }, [items, ledgerSearch, ledgerStatusFilter, skuDupIds]);
+  }, [items, ledgerSearch, ledgerStatusFilter, ledgerPlatformFilter, skuDupIds]);
+  const platformCounts = useMemo(() => {
+    const unsold = items.filter((i) => i.status !== "sold");
+    const counts = { takedown: items.filter((i) => stillUpOn(i).length > 0).length };
+    KIT_PLATFORMS.forEach((p) => { counts[`not-${p.id}`] = unsold.filter((i) => expectedPlatforms(i).includes(p.id) && !isListedOn(i, p.id)).length; });
+    return counts;
+  }, [items]);
 
   const crosslistItems = useMemo(() => {
     const q = crosslistSearch.trim().toLowerCase();
@@ -4079,6 +4117,10 @@ export default function App() {
                         </div>
                         <ChoiceField label="Remark" value={form.remark} onChange={(v) => setForm((f) => ({ ...f, remark: v }))} options={REMARK_OPTIONS} placeholder="Describe the flaw" />
                         <ChoiceField label="Pattern" value={form.pattern} onChange={(v) => setForm((f) => ({ ...f, pattern: v }))} options={PATTERN_OPTIONS} />
+                        <Select label="Tier" value={form.tier || ""} onChange={(e) => setForm((f) => ({ ...f, tier: e.target.value }))}>
+                          <option value="">Guess from price ({itemTier({ price: form.price }).tier} tier)</option>
+                          {TIERS.map((t) => <option key={t.id} value={t.id}>{t.label}: {t.hint}</option>)}
+                        </Select>
                         <p className="text-[10px] uppercase tracking-[0.2em]" style={{ color: "#C9A567", fontFamily: "'IBM Plex Mono', monospace" }}>Pricing & stock</p>
                           <div className="grid grid-cols-2 gap-3">
                           <Field label="Cost (RM)" value={form.cost} onChange={set("cost")} placeholder="15" type="number" />
@@ -4194,20 +4236,30 @@ export default function App() {
                     const { title, description } = splitTitleDescription(activeTemplates[p.id]);
                     return (
                       <div key={p.id} className="rounded-xl border overflow-hidden" style={{ background: "#17171A", borderColor: "#2A2A2F" }}>
-                        <div className="px-4 py-3 border-b" style={{ borderColor: "#232327" }}>
+                        <div className="px-4 py-3 border-b flex items-center justify-between gap-2" style={{ borderColor: "#232327" }}>
                           <span className="text-xs font-semibold px-2 py-1 rounded-md" style={{ background: "#0B0B0C", color: "#F2F0EA" }}>{p.label}</span>
+                          {activeListing && KIT_PLATFORMS.some((k) => k.id === p.id) && (() => {
+                            const on = isListedOn(activeListing, p.id);
+                            return (
+                              <button onClick={() => setItemPlatform(activeListing.id, p.id, !on)}
+                                className="flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md border"
+                                style={{ borderColor: on ? "#C9A567" : "#2A2A2F", background: on ? "#C9A567" : "transparent", color: on ? "#0B0B0C" : "#8C8A85" }}>
+                                {on ? <><Check size={12} /> Listed · undo</> : "Not listed"}
+                              </button>
+                            );
+                          })()}
                         </div>
                         <div className="px-4 py-3 border-b" style={{ borderColor: "#232327" }}>
                           <div className="flex items-start justify-between gap-2 mb-1.5">
                             <span className="text-[10px] uppercase tracking-wide" style={{ color: "#75726C" }}>Title</span>
-                            <CopyButton text={title} label="Copy" />
+                            <CopyButton text={title} label="Copy" onCopied={activeListing ? () => markCopied(activeListing, p.id) : undefined} />
                           </div>
                           <p className="text-xs leading-relaxed" style={{ fontFamily: "'IBM Plex Mono', monospace", color: "#F2F0EA" }}>{title}</p>
                         </div>
                         <div className="px-4 py-3">
                           <div className="flex items-start justify-between gap-2 mb-1.5">
                             <span className="text-[10px] uppercase tracking-wide" style={{ color: "#75726C" }}>Description</span>
-                            <CopyButton text={description} label="Copy" />
+                            <CopyButton text={description} label="Copy" onCopied={activeListing ? () => markCopied(activeListing, p.id) : undefined} />
                           </div>
                           <pre className="text-xs whitespace-pre-wrap leading-relaxed" style={{ fontFamily: "'IBM Plex Mono', monospace", color: "#F2F0EA" }}>{description}</pre>
                         </div>
@@ -4284,6 +4336,19 @@ export default function App() {
                   ))}
                 </div>
 
+                <div data-platform-filter="" className="flex gap-1.5 mb-3 overflow-x-auto pb-1">
+                  {[...KIT_PLATFORMS.map((p) => ({ id: `not-${p.id}`, label: `Not on ${p.label}` })), ...(platformCounts.takedown ? [{ id: "takedown", label: "Sold, still up" }] : [])].map((f) => {
+                    const on = ledgerPlatformFilter === f.id;
+                    return (
+                      <button key={f.id} onClick={() => setLedgerPlatformFilter(on ? "" : f.id)}
+                        className="shrink-0 px-2.5 py-1.5 rounded-md text-xs font-medium border"
+                        style={{ borderColor: on ? (f.id === "takedown" ? "#C9695E" : "#C9A567") : "#2A2A2F", color: on ? (f.id === "takedown" ? "#E8A39A" : "#C9A567") : f.id === "takedown" ? "#E8A39A" : "#75726C", background: on ? "#1E1E22" : "transparent" }}>
+                        {f.label} <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{platformCounts[f.id]}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <div className="relative mb-4">
                   <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: "#75726C" }} />
                   <input value={ledgerSearch} onChange={(e) => setLedgerSearch(e.target.value)} placeholder="Search SKU, brand, item…"
@@ -4351,7 +4416,7 @@ export default function App() {
                         <div className="flex-1 min-w-0">
                         <div className="hidden sm:grid items-center gap-2 text-sm" style={{ gridTemplateColumns: "1fr 1.6fr 1.1fr 1.1fr 0.7fr 0.7fr 0.8fr" }}>
                           <span className="truncate" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{i.sku || "-"}{skuDupIds.has(i.id) && <span title="Same SKU number as another item" style={{ color: "#C9A567" }}> ⚠</span>}{isReserved(i) && <span data-held-tag="" title="Held for a customer order" style={{ color: "#C9A567" }}> · Reserved</span>}</span>
-                          <span className="truncate font-medium">{productTitle(i)}</span>
+                          <span className="truncate font-medium flex items-center gap-2 min-w-0"><span className="truncate">{productTitle(i)}</span><PlatformBadges item={i} /></span>
                           <span className="truncate">{CATEGORY_LABELS[i.category] || "-"}</span>
                           <span className="truncate">{i.itemType || "-"}</span>
                           <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>RM{i.cost || 0}</span>
@@ -4375,6 +4440,7 @@ export default function App() {
                             <p className="text-xs" style={{ color: "#8C8A85", fontFamily: "'IBM Plex Mono', monospace" }}>
                               {i.sku || "-"}{skuDupIds.has(i.id) ? " ⚠" : ""}{isReserved(i) ? " · Reserved" : ""} · {CATEGORY_LABELS[i.category] || "-"} · RM{i.price || 0}
                             </p>
+                            <div className="mt-1"><PlatformBadges item={i} /></div>
                           </div>
                           <span className="text-xs font-semibold px-2 py-0.5 rounded-full shrink-0"
                             style={{ background: i.status === "sold" ? "#1C2420" : "#241F13", color: i.status === "sold" ? "#8C8A85" : "#F2F0EA", fontFamily: "'IBM Plex Mono', monospace" }}>
@@ -4895,7 +4961,9 @@ export default function App() {
               </span>
             </div>
 
-            <dl className="space-y-2 text-sm">
+            <CrossListKit item={detailItem} templates={buildTemplates(detailItem, customTemplates)} onSetPlatform={setItemPlatform} onSetTier={setItemTier} />
+
+            <dl className="space-y-2 text-sm mt-4">
               <DetailRow label="Item type" value={detailItem.itemType || "—"} />
               <DetailRow label="Brand" value={detailItem.brand || "—"} />
               <DetailRow label="Colour" value={detailItem.colour || "—"} />

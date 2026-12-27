@@ -111,6 +111,7 @@ export function rowToItem(row) {
     showOnStorefront: row.show_on_storefront ?? false,
     featured: row.featured ?? false,
     sale: row.sale || null, reservedUntil: row.reserved_until || null, reservedOrder: row.reserved_order || null,
+    tier: row.tier || "", listedPlatforms: row.listed_platforms || {},
   };
 }
 
