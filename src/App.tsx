@@ -4,7 +4,7 @@ import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, T
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { dealPieces } from "./Promo";
 import { CodeForm, CodeScreen, TwoStepSettings, pendingFactor } from "./TwoStep";
-import { CrossListKit, KIT_PLATFORMS, PlatformBadges, TIERS, expectedPlatforms, isListedOn, itemTier, stillUpOn, withPlatform } from "./CrossListKit";
+import { CrossListKit, KIT_PLATFORMS, PlatformBadges, expectedPlatforms, isListedOn, stillUpOn, withPlatform } from "./CrossListKit";
 import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // RAVUNO Vault Ledger tokens — bg: #0B0B0C  surface: #17171A  hairline: #2A2A2F  brass: #C9A567  ivory: #F2F0EA  muted: #8C8A85
@@ -75,7 +75,6 @@ function itemToRow(item, userId) {
     show_on_storefront: item.showOnStorefront ?? false,
     featured: item.featured ?? false,
     sale: item.sale ?? null,
-    tier: item.tier || null,
   };
 }
 
@@ -2862,7 +2861,7 @@ const emptyForm = {
   title: "", titleTouched: false,
   category: "", itemType: "",
   brand: "", condition: "", colour: "", colourCondition: "", remark: "", pattern: "", cost: "", price: "", sku: "", skuAuto: true,
-  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false, tier: "",
+  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false,
 };
 
 export default function App() {
@@ -3216,7 +3215,6 @@ export default function App() {
           cost: draft.cost === "" ? null : draft.cost, price: draft.price === "" ? null : draft.price, sku: draft.sku || null,
           attributes: draft.attributes || {}, custom_attributes: draft.customAttributes || [], photos: uploadedPhotos,
           show_on_storefront: draft.showOnStorefront ?? false,
-          tier: draft.tier || null,
         };
         const [updated] = await apiRequest(`/items?id=eq.${editingId}`, { method: "PATCH", body: JSON.stringify(editRow) }, session, updateSession);
         const updatedItem = rowToItem(updated);
@@ -3243,7 +3241,7 @@ export default function App() {
       brand: item.brand || "", condition: item.condition || "", colour: item.colour || "", colourCondition: item.colourCondition || "",
       remark: item.remark || "", pattern: item.pattern || "", cost: item.cost ?? "", price: item.price ?? "", sku: item.sku || "", skuAuto: false,
       photos: item.photos || [], attributes: item.attributes || {}, customAttributes: item.customAttributes || [],
-      showOnStorefront: item.showOnStorefront ?? false, tier: item.tier || "",
+      showOnStorefront: item.showOnStorefront ?? false,
     });
     setEditingId(item.id);
     setTab("crosslist");
@@ -3381,12 +3379,6 @@ export default function App() {
   function markCopied(item, platformId) {
     if (item.status === "sold" || !KIT_PLATFORMS.some((k) => k.id === platformId) || isListedOn(item, platformId)) return;
     setItemPlatform(item.id, platformId, true);
-  }
-
-  async function setItemTier(id, tier) {
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, tier } : i)));
-    try { await apiRequest(`/items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ tier: tier || null }) }, session, updateSession); }
-    catch (e) { setSaveError(true); }
   }
 
   async function toggleItemStorefront(id, next) {
@@ -3775,7 +3767,7 @@ export default function App() {
     if (f === "listed") base = base.filter((i) => i.status !== "sold");
     if (f === "sold") base = base.filter((i) => i.status === "sold");
     if (f === "dupes") base = base.filter((i) => skuDupIds.has(i.id)).sort((a, b) => (Number(skuNumber(a.sku)) || 0) - (Number(skuNumber(b.sku)) || 0) || String(a.sku).localeCompare(String(b.sku)));
-    // "not on X" only looks at unsold items that are meant to go there (C tier skips Grailed)
+    // "not on X" only looks at unsold items
     if (ledgerPlatformFilter.startsWith("not-")) {
       const pid = ledgerPlatformFilter.slice(4);
       base = base.filter((i) => i.status !== "sold" && expectedPlatforms(i).includes(pid) && !isListedOn(i, pid));
@@ -4117,10 +4109,6 @@ export default function App() {
                         </div>
                         <ChoiceField label="Remark" value={form.remark} onChange={(v) => setForm((f) => ({ ...f, remark: v }))} options={REMARK_OPTIONS} placeholder="Describe the flaw" />
                         <ChoiceField label="Pattern" value={form.pattern} onChange={(v) => setForm((f) => ({ ...f, pattern: v }))} options={PATTERN_OPTIONS} />
-                        <Select label="Tier" value={form.tier || ""} onChange={(e) => setForm((f) => ({ ...f, tier: e.target.value }))}>
-                          <option value="">Guess from price ({itemTier({ price: form.price }).tier} tier)</option>
-                          {TIERS.map((t) => <option key={t.id} value={t.id}>{t.label}: {t.hint}</option>)}
-                        </Select>
                         <p className="text-[10px] uppercase tracking-[0.2em]" style={{ color: "#C9A567", fontFamily: "'IBM Plex Mono', monospace" }}>Pricing & stock</p>
                           <div className="grid grid-cols-2 gap-3">
                           <Field label="Cost (RM)" value={form.cost} onChange={set("cost")} placeholder="15" type="number" />
@@ -4961,7 +4949,7 @@ export default function App() {
               </span>
             </div>
 
-            <CrossListKit item={detailItem} templates={buildTemplates(detailItem, customTemplates)} onSetPlatform={setItemPlatform} onSetTier={setItemTier} />
+            <CrossListKit item={detailItem} templates={buildTemplates(detailItem, customTemplates)} onSetPlatform={setItemPlatform} />
 
             <dl className="space-y-2 text-sm mt-4">
               <DetailRow label="Item type" value={detailItem.itemType || "—"} />

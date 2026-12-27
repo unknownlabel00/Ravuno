@@ -1,6 +1,6 @@
 import React from "react";
 import { useState } from "react";
-import { Check, Copy, Download, EyeOff, Plus } from "lucide-react";
+import { Check, Copy, Download } from "lucide-react";
 
 // ---------- cross-listing kit ----------
 // One copy kit per item for the marketplaces you list on by hand. Copying a platform's text
@@ -12,25 +12,9 @@ export const KIT_PLATFORMS = [
   { id: "grailed", label: "Grailed", short: "G" },
 ];
 
-export const TIERS = [
-  { id: "A", label: "A tier", hint: "Designer, streetwear" },
-  { id: "B", label: "B tier", hint: "Brands like Champion" },
-  { id: "C", label: "C tier", hint: "Skoda, unbranded" },
-];
-
-// a saved tier wins; otherwise a guess from the price (C up to RM30, B up to RM99, A from RM100)
-export function itemTier(item) {
-  if (item.tier === "A" || item.tier === "B" || item.tier === "C") return { tier: item.tier, guessed: false };
-  const price = Number(item.price || 0);
-  const tier = price >= 100 ? "A" : price > 30 ? "B" : "C";
-  return { tier, guessed: true };
-}
-
-// C tier goes to Carousell and Facebook only, unless Grailed was already ticked for it
+// every item can go on every kit platform
 export function expectedPlatforms(item) {
-  const { tier } = itemTier(item);
-  const listed = item.listedPlatforms || {};
-  return KIT_PLATFORMS.filter((p) => p.id !== "grailed" || tier !== "C" || listed.grailed).map((p) => p.id);
+  return KIT_PLATFORMS.map((p) => p.id);
 }
 
 export function isListedOn(item, platformId) {
@@ -138,15 +122,12 @@ export function PlatformBadges({ item }) {
   );
 }
 
-export function CrossListKit({ item, templates, onSetPlatform, onSetTier }) {
-  const { tier, guessed } = itemTier(item);
-  const [showGrailed, setShowGrailed] = useState(false);
+export function CrossListKit({ item, templates, onSetPlatform }) {
   const [photoNote, setPhotoNote] = useState("");
   const [saving, setSaving] = useState(false);
   const sold = item.status === "sold";
   const takeDown = stillUpOn(item);
-  const visible = KIT_PLATFORMS.filter((p) => p.id !== "grailed" || tier !== "C" || showGrailed || isListedOn(item, "grailed"));
-  const grailedHidden = !visible.some((p) => p.id === "grailed");
+  const visible = KIT_PLATFORMS;
   const photos = item.photos || [];
 
   async function handleSavePhotos() {
@@ -177,24 +158,6 @@ export function CrossListKit({ item, templates, onSetPlatform, onSetTier }) {
         </div>
       )}
 
-      <div>
-        <p className="text-[11px] mb-1.5" style={{ color: "#8C8A85" }}>
-          Tier {guessed ? <span>(guessed from price, tap to set)</span> : null}
-        </p>
-        <div className="flex gap-1.5">
-          {TIERS.map((t) => {
-            const on = tier === t.id;
-            return (
-              <button key={t.id} onClick={() => onSetTier(item.id, on && !guessed ? "" : t.id)} title={t.hint}
-                className="flex-1 text-xs font-semibold px-2 py-1.5 rounded-lg border"
-                style={{ borderColor: on ? "#C9A567" : "#2A2A2F", color: on ? (guessed ? "#C9A567" : "#0B0B0C") : "#8C8A85", background: on && !guessed ? "#C9A567" : "transparent", borderStyle: on && guessed ? "dashed" : "solid" }}>
-                {t.id}<span className="font-normal"> · {t.hint}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {photos.length > 0 && (
         <div>
           <button onClick={handleSavePhotos} disabled={saving}
@@ -214,7 +177,7 @@ export function CrossListKit({ item, templates, onSetPlatform, onSetTier }) {
           <div key={p.id} data-kit-platform={p.id} className="rounded-lg border p-2.5" style={{ borderColor: on ? "#C9A567" : "#232327", background: "#17171A" }}>
             <div className="flex items-center justify-between gap-2 mb-2">
               <span className="text-xs font-semibold" style={{ color: "#F2F0EA" }}>
-                {p.label}{p.id === "grailed" && tier === "C" ? <span style={{ color: "#75726C" }}> (optional for C tier)</span> : null}
+                {p.label}
               </span>
               <button onClick={() => onSetPlatform(item.id, p.id, !on)}
                 className="flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md border"
@@ -232,16 +195,6 @@ export function CrossListKit({ item, templates, onSetPlatform, onSetTier }) {
         );
       })}
 
-      {grailedHidden && (
-        <button onClick={() => setShowGrailed(true)} className="flex items-center gap-1 text-[11px] font-medium" style={{ color: "#75726C" }}>
-          <Plus size={12} /> Show Grailed for this C tier piece
-        </button>
-      )}
-      {!grailedHidden && tier === "C" && showGrailed && !isListedOn(item, "grailed") && (
-        <button onClick={() => setShowGrailed(false)} className="flex items-center gap-1 text-[11px] font-medium" style={{ color: "#75726C" }}>
-          <EyeOff size={12} /> Hide Grailed
-        </button>
-      )}
       <p className="text-[10px]" style={{ color: "#75726C" }}>Copying a platform's title, description or price ticks it as listed.</p>
     </div>
   );
