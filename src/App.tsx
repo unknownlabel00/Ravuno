@@ -898,6 +898,26 @@ function daysSince(dateStr) {
   return Math.floor((new Date() - new Date(dateStr)) / (1000 * 60 * 60 * 24));
 }
 
+// draw an image at a smaller size without the jagged, shimmery look on fabric:
+// halve it step by step with high-quality smoothing, then do the last small step
+function drawSmooth(img, width, height) {
+  let src = img, sw = img.width, sh = img.height;
+  while (sw / 2 >= width && sh / 2 >= height) {
+    const step = document.createElement("canvas");
+    step.width = Math.round(sw / 2); step.height = Math.round(sh / 2);
+    const sctx = step.getContext("2d");
+    sctx.imageSmoothingEnabled = true; sctx.imageSmoothingQuality = "high";
+    sctx.drawImage(src, 0, 0, sw, sh, 0, 0, step.width, step.height);
+    src = step; sw = step.width; sh = step.height;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(width)); canvas.height = Math.max(1, Math.round(height));
+  const ctx = canvas.getContext("2d");
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(src, 0, 0, sw, sh, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
 // compress an uploaded image to keep stored size reasonable
 function compressImage(file, maxWidth = 500, quality = 0.7) {
   return new Promise((resolve, reject) => {
@@ -906,11 +926,7 @@ function compressImage(file, maxWidth = 500, quality = 0.7) {
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, maxWidth / img.width);
-        const canvas = document.createElement("canvas");
-        canvas.width = img.width * scale;
-        canvas.height = img.height * scale;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const canvas = drawSmooth(img, img.width * scale, img.height * scale);
         resolve(canvas.toDataURL("image/jpeg", quality));
       };
       img.onerror = reject;
@@ -927,10 +943,7 @@ function makeSmallCopy(dataUrl, size = SMALL_PHOTO_SIZE, quality = 0.75) {
     const img = new Image();
     img.onload = () => {
       const scale = Math.min(1, size / Math.max(img.width, img.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      const canvas = drawSmooth(img, img.width * scale, img.height * scale);
       resolve(canvas.toDataURL("image/jpeg", quality));
     };
     img.onerror = reject;
@@ -2071,8 +2084,8 @@ function PhotoGalleryPicker({ photos, onChange, onPreview }) {
   async function handleFiles(fileList) {
     const files = Array.from(fileList).slice(0, remaining);
     if (files.length === 0) return;
-    // 800px is still sharp on a phone at 2x and loads much faster than the old 1200px
-    const compressed = await Promise.all(files.map((f) => compressImage(f, 800, 0.82)));
+    // 1080px wide, the size Carousell, Threads and Instagram show, and the size the older photos were shrunk to
+    const compressed = await Promise.all(files.map((f) => compressImage(f, 1080, 0.85)));
     onChange([...photos, ...compressed]);
   }
   function removeAt(idx) { onChange(photos.filter((_, i) => i !== idx)); }
