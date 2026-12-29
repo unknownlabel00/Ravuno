@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, TrendingUp, Clock, Image as ImageIcon, X, Loader2, Search, Download, Star, Tag, Receipt, ShoppingBag, Percent, DollarSign, Eye, MessageCircle, Users, Link2 } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { dealPieces } from "./Promo";
+import { SendPaymentButton, paymentText } from "./SendPayment";
 import { CodeForm, CodeScreen, TwoStepSettings, pendingFactor } from "./TwoStep";
 import { CrossListKit, KIT_PLATFORMS, PlatformBadges, expectedPlatforms, isListedOn, stillUpOn, withPlatform } from "./CrossListKit";
 import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
@@ -1451,7 +1452,7 @@ function ConfirmButton({ label, confirmLabel, onConfirm, disabled, style, classN
   );
 }
 
-function OrderDetail({ o, priv, shipTemplate, storeLink, onAct, onSaveNote }) {
+function OrderDetail({ o, priv, shipTemplate, storeLink, onAct, onSaveNote, settings, shopName }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [ship, setShip] = useState({ courier: "", tracking: "", cost: "" });
@@ -1507,6 +1508,13 @@ function OrderDetail({ o, priv, shipTemplate, storeLink, onAct, onSaveNote }) {
           {o.payment_status === "claimed" && <p className="text-sm mb-3" style={{ color: OD.ink }}>The customer says they've paid. Check your bank for <strong>{rm(o.total)}</strong> with reference <strong>{o.order_number}</strong> before you confirm.</p>}
           {o.payment_status === "pending" && !lapsed && <p className="text-sm mb-3" style={{ color: OD.ink }}>Waiting for <strong>{rm(o.total)}</strong>, reference <strong>{o.order_number}</strong>. The hold runs out in {timeLeft(o.expires_at)}. If the money has already arrived, you can confirm it now.</p>}
           {expiredLate && <p className="text-sm mb-3" style={{ color: OD.mute }}>This order expired. If the customer paid late, you can reopen it. It works if the pieces are still free.</p>}
+          {unpaid && (
+            <div className="mb-3">
+              <SendPaymentButton qrUrl={settings && settings.payment_qr_url} hint="Add your payment QR in Checkout > Settings above to send it with the invoice."
+                text={paymentText({ shopName, customerName: o.customer_name, reference: o.order_number, lines: (o.order_items || []).map((li) => ({ title: li.title, size: li.size, price: li.price })), shipping: o.shipping_fee, shippingLabel: `${o.shipping_zone === "east" ? "East" : "West"} Malaysia`, total: o.total, instructions: settings && settings.payment_instructions })}
+                className="w-full text-sm py-2.5 rounded-lg border" style={{ borderColor: OD.gold, color: OD.gold, background: "transparent" }} />
+            </div>
+          )}
           <ConfirmButton data-action="mark-paid" disabled={busy} label={expiredLate ? "Reopen and mark as paid" : "Mark as paid"} confirmLabel="Tap again: I've checked my bank" onConfirm={() => run("admin_mark_paid", { p_order: o.id }, "Marked as paid. The sale is now in Sales and the customer is saved.")}
             className="w-full text-sm font-semibold py-2.5 rounded-lg" style={{ background: OD.gold, color: OD.deep, opacity: busy ? 0.5 : 1 }} />
         </div>
@@ -1666,7 +1674,7 @@ function CheckoutSettings({ settings, checkoutOpen, onSave, onToggle, onUploadQr
   );
 }
 
-function OrdersTab({ orders, privateById, settings, checkoutOpen, shipTemplate, storeLink, onRefresh, onAct, onSaveNote, onSaveSettings, onToggleCheckout, onUploadQr }) {
+function OrdersTab({ orders, privateById, settings, shopName, checkoutOpen, shipTemplate, storeLink, onRefresh, onAct, onSaveNote, onSaveSettings, onToggleCheckout, onUploadQr }) {
   const [filter, setFilter] = useState("todo");
   const [openId, setOpenId] = useState(null);
   const list = orders || [];
@@ -1709,7 +1717,7 @@ function OrdersTab({ orders, privateById, settings, checkoutOpen, shipTemplate, 
                   </div>
                   <p className="text-[11px] mt-1" style={{ color: OD.dim }}>{fmtWhen(o.created_at)}{o.tracking_no ? ` · ${o.courier || ""} ${o.tracking_no}` : ""}</p>
                 </button>
-                {isOpen && <OrderDetail o={o} priv={privateById[o.id]} shipTemplate={shipTemplate} storeLink={storeLink} onAct={onAct} onSaveNote={onSaveNote} />}
+                {isOpen && <OrderDetail o={o} priv={privateById[o.id]} settings={settings} shopName={shopName} shipTemplate={shipTemplate} storeLink={storeLink} onAct={onAct} onSaveNote={onSaveNote} />}
               </div>
             );
           })}
@@ -4668,6 +4676,15 @@ export default function App() {
                   <Select label="Payment method" value={payMethod} onChange={(e) => setPayMethod(e.target.value)}>
                     <option>Cash</option><option>Bank Transfer</option><option>Online</option>
                   </Select>
+                  <div className="mt-4">
+                    <SendPaymentButton qrUrl={shopSettings && shopSettings.payment_qr_url} label={cartLines.length ? "Send payment" : "Send payment QR"}
+                      hint="Add your payment QR in Orders > Checkout > Settings to send it with the invoice."
+                      text={paymentText({ shopName: storefront && storefront.name, customerName: saleCustomer.name,
+                        lines: cartLines.map((l) => ({ title: productTitle(l), size: getDisplaySize(l) || "", price: l.originalPrice })),
+                        discount: cartDiscount, shipping: postageBy === "customer" ? postageAmount : 0, shippingNote: postageAmount === 0 ? "pay the courier on delivery (DFOD)" : postageBy === "me" ? "Free" : "",
+                        total: quotedToCollect, instructions: shopSettings && shopSettings.payment_instructions })}
+                      className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold border" style={{ borderColor: "#C9A567", color: "#C9A567", background: "transparent", fontFamily: "'IBM Plex Mono', monospace" }} />
+                  </div>
                   <button onClick={completeSale} disabled={cartLines.length === 0 || salePhoneBad || paidTooLow}
                     className="mt-4 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold transition-opacity"
                     style={{ background: "#C9A567", color: "#0B0B0C", opacity: (cartLines.length === 0 || salePhoneBad || paidTooLow) ? 0.35 : 1, fontFamily: "'IBM Plex Mono', monospace" }}>
@@ -4679,7 +4696,7 @@ export default function App() {
           )}
 
           {tab === "orders" && (
-            <OrdersTab orders={orders} privateById={orderPrivate} settings={shopSettings} checkoutOpen={checkoutOpenAdmin} shipTemplate={shipTemplate} storeLink={storeLink}
+            <OrdersTab orders={orders} privateById={orderPrivate} settings={shopSettings} shopName={storefront && storefront.name} checkoutOpen={checkoutOpenAdmin} shipTemplate={shipTemplate} storeLink={storeLink}
               onRefresh={refreshOrders} onAct={actOnOrder} onSaveNote={saveOrderNote} onSaveSettings={saveShopSettings} onToggleCheckout={toggleCheckout} onUploadQr={uploadStoreImage} />
           )}
 
