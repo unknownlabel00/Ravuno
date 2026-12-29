@@ -937,6 +937,25 @@ function compressImage(file, maxWidth = 500, quality = 0.7) {
   });
 }
 
+// listing photos: longest side at most maxSide, same shape as the photo, shrunk smoothly
+function compressImageLongSide(file, maxSide = 1600, quality = 0.88) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = drawSmooth(img, img.width * scale, img.height * scale);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = reject;
+      img.src = e.target.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 // the shop grid's small copy of a photo: longest side SMALL_PHOTO_SIZE, same shape as the photo (never cropped or stretched)
 function makeSmallCopy(dataUrl, size = SMALL_PHOTO_SIZE, quality = 0.75) {
   return new Promise((resolve, reject) => {
@@ -2084,8 +2103,8 @@ function PhotoGalleryPicker({ photos, onChange, onPreview }) {
   async function handleFiles(fileList) {
     const files = Array.from(fileList).slice(0, remaining);
     if (files.length === 0) return;
-    // 1080px wide, the size Carousell, Threads and Instagram show, and the size the older photos were shrunk to
-    const compressed = await Promise.all(files.map((f) => compressImage(f, 1080, 0.85)));
+    // 1600px on the long side, shrunk smoothly so knit and fabric stay clean (sharp on phones when zoomed)
+    const compressed = await Promise.all(files.map((f) => compressImageLongSide(f, 1600, 0.88)));
     onChange([...photos, ...compressed]);
   }
   function removeAt(idx) { onChange(photos.filter((_, i) => i !== idx)); }
