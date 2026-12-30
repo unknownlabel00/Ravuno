@@ -5,7 +5,7 @@ import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, L
 import { dealPieces } from "./Promo";
 import { SendPaymentButton, paymentText } from "./SendPayment";
 import { CodeForm, CodeScreen, TwoStepSettings, pendingFactor } from "./TwoStep";
-import { CrossListKit, KIT_PLATFORMS, PlatformBadges, expectedPlatforms, isListedOn, stillUpOn, withPlatform } from "./CrossListKit";
+import { CrossListKit, DelistNote, KIT_PLATFORMS, PlatformBadges, PlatformTicks, expectedPlatforms, isListedOn, stillUpOn, withPlatform } from "./CrossListKit";
 import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // RAVUNO Vault Ledger tokens — bg: #0B0B0C  surface: #17171A  hairline: #2A2A2F  brass: #C9A567  ivory: #F2F0EA  muted: #8C8A85
@@ -76,6 +76,7 @@ function itemToRow(item, userId) {
     show_on_storefront: item.showOnStorefront ?? false,
     featured: item.featured ?? false,
     sale: item.sale ?? null,
+    listed_platforms: item.listedPlatforms || {},
   };
 }
 
@@ -1452,7 +1453,7 @@ function ConfirmButton({ label, confirmLabel, onConfirm, disabled, style, classN
   );
 }
 
-function OrderDetail({ o, priv, shipTemplate, storeLink, onAct, onSaveNote, settings, shopName }) {
+function OrderDetail({ o, priv, shipTemplate, storeLink, onAct, onSaveNote, settings, shopName, items = [], onSetPlatform = null }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [ship, setShip] = useState({ courier: "", tracking: "", cost: "" });
@@ -1520,6 +1521,7 @@ function OrderDetail({ o, priv, shipTemplate, storeLink, onAct, onSaveNote, sett
         </div>
       )}
       {paid && o.paid_at && <p data-paid-note="" className="text-xs" style={{ color: OD.gold }}>Paid on {fmtWhen(o.paid_at)}. The sale is in your Sales tab.</p>}
+      {paid && <DelistNote items={(o.order_items || []).map((li) => items.find((it) => it.id === li.item_id)).filter(Boolean)} onSetPlatform={onSetPlatform} />}
 
       {paid && ["processing", "shipped", "delivered"].includes(o.status) && (
         <div data-ship-block="">
@@ -1674,7 +1676,7 @@ function CheckoutSettings({ settings, checkoutOpen, onSave, onToggle, onUploadQr
   );
 }
 
-function OrdersTab({ orders, privateById, settings, shopName, checkoutOpen, shipTemplate, storeLink, onRefresh, onAct, onSaveNote, onSaveSettings, onToggleCheckout, onUploadQr }) {
+function OrdersTab({ orders, privateById, settings, shopName, checkoutOpen, shipTemplate, storeLink, onRefresh, onAct, onSaveNote, onSaveSettings, onToggleCheckout, onUploadQr, items = [], onSetPlatform = null }) {
   const [filter, setFilter] = useState("todo");
   const [openId, setOpenId] = useState(null);
   const list = orders || [];
@@ -1717,7 +1719,7 @@ function OrdersTab({ orders, privateById, settings, shopName, checkoutOpen, ship
                   </div>
                   <p className="text-[11px] mt-1" style={{ color: OD.dim }}>{fmtWhen(o.created_at)}{o.tracking_no ? ` · ${o.courier || ""} ${o.tracking_no}` : ""}</p>
                 </button>
-                {isOpen && <OrderDetail o={o} priv={privateById[o.id]} settings={settings} shopName={shopName} shipTemplate={shipTemplate} storeLink={storeLink} onAct={onAct} onSaveNote={onSaveNote} />}
+                {isOpen && <OrderDetail o={o} priv={privateById[o.id]} settings={settings} shopName={shopName} shipTemplate={shipTemplate} storeLink={storeLink} onAct={onAct} onSaveNote={onSaveNote} items={items} onSetPlatform={onSetPlatform} />}
               </div>
             );
           })}
@@ -2901,7 +2903,7 @@ const emptyForm = {
   title: "", titleTouched: false,
   category: "", itemType: "",
   brand: "", condition: "", colour: "", colourCondition: "", remark: "", pattern: "", cost: "", price: "", sku: "", skuAuto: true,
-  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false,
+  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false, listedPlatforms: {},
 };
 
 export default function App() {
@@ -3405,12 +3407,14 @@ export default function App() {
     catch (e) { setSaveError(true); }
   }
 
-  // ticks (or unticks) a marketplace for an item; the stored value is the day it was ticked
-  async function setItemPlatform(id, platformId, on) {
+  // ticks (or unticks) one marketplace, or a list of them, for an item; the stored value is the day it was ticked
+  async function setItemPlatform(id, platformIds, on) {
     const current = items.find((i) => i.id === id);
     if (!current) return;
-    const next = withPlatform(current.listedPlatforms, platformId, on);
-    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, listedPlatforms: withPlatform(i.listedPlatforms, platformId, on) } : i)));
+    const ids = Array.isArray(platformIds) ? platformIds : [platformIds];
+    const apply = (listed) => ids.reduce((acc, pid) => withPlatform(acc, pid, on), listed);
+    const next = apply(current.listedPlatforms);
+    setItems((prev) => prev.map((i) => (i.id === id ? { ...i, listedPlatforms: apply(i.listedPlatforms) } : i)));
     try { await apiRequest(`/items?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ listed_platforms: next }) }, session, updateSession); }
     catch (e) { setSaveError(true); }
   }
@@ -3562,7 +3566,7 @@ export default function App() {
       const [insertedTxn] = await apiRequest("/transactions", { method: "POST", body: JSON.stringify(txnRow) }, session, updateSession);
       setItems((prev) => prev.map((i) => (soldIds.includes(i.id) ? { ...i, status: "sold", soldOn } : i)));
       setTxns((prev) => [rowToTxn(insertedTxn), ...prev]);
-      setReceiptTxn({ ...rowToTxn(insertedTxn), invoiceNumber: `INV-${String(txns.length + 1).padStart(4, "0")}` });
+      setReceiptTxn({ ...rowToTxn(insertedTxn), invoiceNumber: `INV-${String(txns.length + 1).padStart(4, "0")}`, itemIds: soldIds });
       setCart([]);
       setPostage("");
       setPaidInput("");
@@ -4176,7 +4180,24 @@ export default function App() {
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between mt-5 px-3 py-2.5 rounded-xl border" style={{ borderColor: "#2A2A2F", background: "#0B0B0C" }}>
+                  {(() => {
+                    // existing item: ticks save straight away; new item: saved with the listing
+                    const editingItem = editingId ? items.find((i) => i.id === editingId) : null;
+                    const listed = editingItem ? editingItem.listedPlatforms : form.listedPlatforms;
+                    const sold = editingItem && editingItem.status === "sold";
+                    return (
+                      <div data-edit-listed-on="" className="mt-5 px-3 py-2.5 rounded-xl border" style={{ borderColor: "#2A2A2F", background: "#0B0B0C" }}>
+                        <p className="text-xs font-semibold mb-0.5" style={{ color: "#F2F0EA" }}>Listed on</p>
+                        <p className="text-[11px] mb-2" style={{ color: "#75726C" }}>{sold ? "Sold. Untick each one once you've taken it down." : "Tick where this piece is up, so you know where to delist when it sells."}</p>
+                        <PlatformTicks listed={listed} onToggle={(pid, on) => {
+                          if (editingItem) setItemPlatform(editingItem.id, pid, on);
+                          else setForm((f) => ({ ...f, listedPlatforms: withPlatform(f.listedPlatforms, pid, on) }));
+                        }} />
+                      </div>
+                    );
+                  })()}
+
+                  <div className="flex items-center justify-between mt-3 px-3 py-2.5 rounded-xl border" style={{ borderColor: "#2A2A2F", background: "#0B0B0C" }}>
                     <div>
                       <p className="text-xs font-semibold" style={{ color: "#F2F0EA" }}>Show on storefront</p>
                       <p className="text-[11px]" style={{ color: "#75726C" }}>{form.showOnStorefront ? "Active — visible to visitors" : "Draft — hidden from your storefront"}</p>
@@ -4444,7 +4465,7 @@ export default function App() {
                         <div className="flex-1 min-w-0">
                         <div className="hidden sm:grid items-center gap-2 text-sm" style={{ gridTemplateColumns: "1fr 1.6fr 1.1fr 1.1fr 0.7fr 0.7fr 0.8fr" }}>
                           <span className="truncate" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{i.sku || "-"}{skuDupIds.has(i.id) && <span title="Same SKU number as another item" style={{ color: "#C9A567" }}> ⚠</span>}{isReserved(i) && <span data-held-tag="" title="Held for a customer order" style={{ color: "#C9A567" }}> · Reserved</span>}</span>
-                          <span className="truncate font-medium flex items-center gap-2 min-w-0"><span className="truncate">{productTitle(i)}</span><PlatformBadges item={i} /></span>
+                          <span className="truncate font-medium flex items-center gap-2 min-w-0"><span className="truncate">{productTitle(i)}</span><PlatformBadges item={i} onToggle={bulkSelectMode ? null : setItemPlatform} /></span>
                           <span className="truncate">{CATEGORY_LABELS[i.category] || "-"}</span>
                           <span className="truncate">{i.itemType || "-"}</span>
                           <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>RM{i.cost || 0}</span>
@@ -4468,7 +4489,7 @@ export default function App() {
                             <p className="text-xs" style={{ color: "#8C8A85", fontFamily: "'IBM Plex Mono', monospace" }}>
                               {i.sku || "-"}{skuDupIds.has(i.id) ? " ⚠" : ""}{isReserved(i) ? " · Reserved" : ""} · {CATEGORY_LABELS[i.category] || "-"} · RM{i.price || 0}
                             </p>
-                            <div className="mt-1"><PlatformBadges item={i} /></div>
+                            <div className="mt-1"><PlatformBadges item={i} onToggle={bulkSelectMode ? null : setItemPlatform} /></div>
                           </div>
                           <span className="text-xs font-semibold px-2 py-0.5 rounded-full shrink-0"
                             style={{ background: i.status === "sold" ? "#1C2420" : "#241F13", color: i.status === "sold" ? "#8C8A85" : "#F2F0EA", fontFamily: "'IBM Plex Mono', monospace" }}>
@@ -4697,7 +4718,7 @@ export default function App() {
 
           {tab === "orders" && (
             <OrdersTab orders={orders} privateById={orderPrivate} settings={shopSettings} shopName={storefront && storefront.name} checkoutOpen={checkoutOpenAdmin} shipTemplate={shipTemplate} storeLink={storeLink}
-              onRefresh={refreshOrders} onAct={actOnOrder} onSaveNote={saveOrderNote} onSaveSettings={saveShopSettings} onToggleCheckout={toggleCheckout} onUploadQr={uploadStoreImage} />
+              onRefresh={refreshOrders} onAct={actOnOrder} onSaveNote={saveOrderNote} onSaveSettings={saveShopSettings} onToggleCheckout={toggleCheckout} onUploadQr={uploadStoreImage} items={items} onSetPlatform={setItemPlatform} />
           )}
 
           {tab === "purchases" && (
@@ -5273,6 +5294,11 @@ export default function App() {
               </div>
               <p className="text-center text-[10px] mt-5" style={{ color: "#555" }}>Thank you for your purchase!</p>
             </div>
+            {(receiptTxn.itemIds || []).length > 0 && (
+              <div className="no-print px-4 pt-3">
+                <DelistNote light items={items.filter((i) => receiptTxn.itemIds.includes(i.id))} onSetPlatform={setItemPlatform} />
+              </div>
+            )}
             <div className="no-print flex gap-2 p-4 border-t" style={{ borderColor: "#EDEAE2" }}>
               <button onClick={() => window.print()}
                 className="flex-1 py-2.5 rounded-lg text-sm font-semibold" style={{ background: "#C9A567", color: "#0B0B0C" }}>

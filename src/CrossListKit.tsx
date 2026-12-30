@@ -8,7 +8,7 @@ import { Check, Copy, Download } from "lucide-react";
 
 export const KIT_PLATFORMS = [
   { id: "carousell", label: "Carousell", short: "C" },
-  { id: "facebook", label: "Facebook", short: "F" },
+  { id: "facebook", label: "FB Marketplace", short: "F" },
   { id: "grailed", label: "Grailed", short: "G" },
 ];
 
@@ -98,22 +98,35 @@ function KitCopy({ text, label, onCopied }) {
   );
 }
 
-// small C / F / G chips for the stock list: gold = listed there, grey = not yet, red = sold but still up
-export function PlatformBadges({ item }) {
+// small C / F / G chips for the stock list: gold = listed there, grey = not yet, red = sold but still up.
+// With onToggle they're buttons: tap to tick / untick (on a sold item, tapping a red chip means "taken down").
+export function PlatformBadges({ item, onToggle = null }) {
   const expected = expectedPlatforms(item);
   const sold = item.status === "sold";
   const shown = KIT_PLATFORMS.filter((p) => sold ? isListedOn(item, p.id) : expected.includes(p.id));
   if (!shown.length) return null;
   return (
-    <span data-platform-badges="" className="inline-flex items-center gap-1">
+    <span data-platform-badges="" className={`inline-flex items-center ${onToggle ? "gap-1.5" : "gap-1"}`}>
       {shown.map((p) => {
         const on = isListedOn(item, p.id);
         const bg = sold ? "#3A1E1B" : on ? "#C9A567" : "transparent";
         const fg = sold ? "#E8A39A" : on ? "#0B0B0C" : "#75726C";
+        const title = sold ? `Sold: take it down from ${p.label}` : on ? `Listed on ${p.label}` : `Not on ${p.label} yet`;
+        const style = { background: bg, color: fg, borderColor: sold ? "#C9695E" : on ? "#C9A567" : "#2A2A2F", fontFamily: MONO };
+        if (onToggle) {
+          return (
+            <button key={p.id} type="button" data-platform-tick={p.id} aria-pressed={on} title={title} aria-label={title}
+              onClick={(e) => { e.stopPropagation(); onToggle(item.id, p.id, !on); }}
+              className="inline-flex items-center justify-center w-7 h-7 rounded-md text-[11px] font-bold border"
+              style={style}>
+              {p.short}
+            </button>
+          );
+        }
         return (
-          <span key={p.id} title={sold ? `Sold: take it down from ${p.label}` : on ? `Listed on ${p.label}` : `Not on ${p.label} yet`}
+          <span key={p.id} title={title}
             className="inline-flex items-center justify-center w-5 h-5 rounded text-[10px] font-bold border"
-            style={{ background: bg, color: fg, borderColor: sold ? "#C9695E" : on ? "#C9A567" : "#2A2A2F", fontFamily: MONO }}>
+            style={style}>
             {p.short}
           </span>
         );
@@ -196,6 +209,50 @@ export function CrossListKit({ item, templates, onSetPlatform }) {
       })}
 
       <p className="text-[10px]" style={{ color: "#75726C" }}>Copying a platform's title, description or price ticks it as listed.</p>
+    </div>
+  );
+}
+
+// "Listed on" ticks with full names, for the item edit screen
+export function PlatformTicks({ listed, onToggle }) {
+  return (
+    <div data-platform-ticks="" className="flex gap-1.5">
+      {KIT_PLATFORMS.map((p) => {
+        const on = !!(listed || {})[p.id];
+        return (
+          <button key={p.id} type="button" data-platform-tick={p.id} aria-pressed={on} onClick={() => onToggle(p.id, !on)}
+            className="flex-1 flex items-center justify-center gap-1 text-xs font-semibold px-2 py-2.5 rounded-lg border"
+            style={{ borderColor: on ? "#C9A567" : "#2A2A2F", background: on ? "#C9A567" : "transparent", color: on ? "#0B0B0C" : "#8C8A85" }}>
+            {on && <Check size={13} />} {p.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// after a sale: for each sold piece still ticked somewhere, "Delist from: Carousell, Grailed"
+// with one tap to clear the ticks once it's taken down
+export function DelistNote({ items, onSetPlatform, light = false }) {
+  const rows = (items || []).map((it) => ({ it, up: KIT_PLATFORMS.filter((p) => isListedOn(it, p.id)) })).filter((r) => r.up.length > 0);
+  if (!rows.length) return null;
+  return (
+    <div data-delist-note="" className="rounded-lg px-3 py-2.5 text-xs space-y-2"
+      style={light ? { background: "#FBEDEA", border: "1px solid #C9695E", color: "#7A2E24" } : { background: "#2A1714", border: "1px solid #C9695E", color: "#E8A39A" }}>
+      {rows.map(({ it, up }) => (
+        <div key={it.id} data-delist-item={it.id} className="flex items-center justify-between gap-2">
+          <p className="min-w-0">
+            {rows.length > 1 && <span className="block truncate opacity-80">{it.sku ? `${it.sku} · ` : ""}{it.title || "Item"}</span>}
+            <strong>Delist from: {up.map((p) => p.label).join(", ")}</strong>
+          </p>
+          {onSetPlatform && (
+            <button type="button" data-delist-done={it.id} onClick={() => onSetPlatform(it.id, up.map((p) => p.id), false)}
+              className="shrink-0 text-[11px] font-semibold px-2.5 py-1.5 rounded-md" style={{ background: "#C9695E", color: "#0B0B0C" }}>
+              Done
+            </button>
+          )}
+        </div>
+      ))}
     </div>
   );
 }
