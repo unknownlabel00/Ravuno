@@ -23,6 +23,9 @@ export function buildHead(slug: string, store: any, logoUrl: string, item: any, 
   let description = store.intro || "Hand-picked second-hand pieces. Once they're gone, they're gone.";
   let image = logoUrl ? `${SITE}/store-logo/${slug}/share.png?v=${version}` : "";
   let imageAlt = name;
+  // a store can set its own 1200x630 share picture (storefronts.share_image_url); clearing it brings back the logo card
+  const shareImage = String(store.share_image_url || "");
+  if (/^https:\/\/[^\s"<>]+$/.test(shareImage)) { image = shareImage; imageAlt = name; }
   let imageSize = image ? `<meta property="og:image:width" content="1200" /><meta property="og:image:height" content="630" />` : "";
 
   if (item) {
@@ -82,7 +85,7 @@ export default async (request: Request, context: any) => {
   try {
     const m = new URL(request.url).pathname.match(/^\/store\/([a-zA-Z0-9-]+)(?:\/item\/([0-9a-f-]{36}))?\/?$/i);
     if (!m) return plain();
-    const [store] = await read(`/storefronts?select=user_id,name,intro,sale&slug=eq.${m[1]}`);
+    const [store] = await read(`/storefronts?select=user_id,name,intro,sale,share_image_url&slug=eq.${m[1]}`);
     if (!store) return plain();
     const [logo, items, collections] = await Promise.all([
       read(`/branding?select=logo_url&user_id=eq.${store.user_id}`),

@@ -15,11 +15,13 @@ export function dealPieces(items, price, saleCtx) {
   return (items || []).filter((i) => i.status === "listed" && i.showOnStorefront !== false && !isReserved(i) && Math.round(Number(saleFor(i, saleCtx).price) * 100) === want);
 }
 
-export function PromoHero({ promo, C, serif, onClick }) {
+// hasBanner: the store's banner (shown just above) already carries the headline as a picture,
+// so the headline stays for screen readers and search only, and the words and button follow the picture.
+export function PromoHero({ promo, C, serif, onClick, hasBanner = false }) {
   return (
-    <section data-promo-hero="" className="px-5 py-10 md:py-24 border-b" style={{ borderColor: C.line, background: "linear-gradient(135deg, #1b1b1b, #0c0c0c)" }}>
+    <section data-promo-hero="" className={`px-5 border-b ${hasBanner ? "py-6 md:py-10" : "py-10 md:py-24"}`} style={{ borderColor: C.line, background: hasBanner ? "#111111" : "linear-gradient(135deg, #1b1b1b, #0c0c0c)" }}>
       <div className="max-w-7xl mx-auto">
-        <h1 className="text-[56px] md:text-8xl mb-4" style={{ ...serif, lineHeight: 0.95, overflowWrap: "anywhere" }}>{promo.headline}</h1>
+        <h1 className={hasBanner ? "sr-only" : "text-[56px] md:text-8xl mb-4"} style={hasBanner ? undefined : { ...serif, lineHeight: 0.95, overflowWrap: "anywhere" }}>{promo.headline}</h1>
         {promo.subtext && <p className="text-base mb-6 max-w-md leading-snug" style={{ color: "#C9C5BC" }}>{promo.subtext}</p>}
         <button data-promo-cta="" onClick={onClick} className="inline-flex items-center justify-center gap-2 text-[17px] font-semibold px-7 w-full sm:w-auto" style={{ background: C.ink, color: C.bg, borderRadius: 8, height: 54 }}>{promo.button || "Pilih sekarang"} <ArrowRight size={18} aria-hidden="true" /></button>
       </div>

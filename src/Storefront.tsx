@@ -448,7 +448,7 @@ function Marquee({ text, background, color }) {
   );
 }
 
-function BannerCarousel({ slides, target }) {
+function BannerCarousel({ slides, target, alt = "" }) {
   const [idx, setIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const touchX = useRef(null);
@@ -474,7 +474,7 @@ function BannerCarousel({ slides, target }) {
       <div className="flex" style={{ transform: `translateX(-${idx * 100}%)`, transition: "transform 600ms ease" }}>
         {slides.map((s, i) => {
           const t = target(s.link);
-          const img = <img src={s.url} alt="" className="w-full block object-cover aspect-[3/2] md:aspect-[21/9]" style={{ objectPosition: "center" }} draggable={false} />;
+          const img = <img src={s.url} alt={i === 0 ? alt : ""} className="w-full block object-cover aspect-[3/2] md:aspect-[21/9]" style={{ objectPosition: "center" }} draggable={false} />;
           return (
             <div key={i} className="w-full shrink-0" aria-hidden={i !== idx}>
               {t ? (
@@ -1878,7 +1878,8 @@ export function PublicStorefront({ slug }) {
 
       {state === "ready" && !itemId && page === "home" && (
         <main>
-          {promo && <PromoHero promo={promo} C={C} serif={serif} onClick={() => { if (deals.length && !isFiltering && dealRef.current) dealRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); else scrollToGrid(); }} />}
+          {promo && slides.length > 0 && <BannerCarousel slides={slides} target={slideTarget} alt={promo.headline} />}
+          {promo && <PromoHero promo={promo} C={C} serif={serif} hasBanner={slides.length > 0} onClick={() => { if (deals.length && !isFiltering && dealRef.current) dealRef.current.scrollIntoView({ behavior: "smooth", block: "start" }); else scrollToGrid(); }} />}
           {promo && !isFiltering && (
             <div ref={dealRef} style={{ scrollMarginTop: 96 }}>
               {dealSection}
