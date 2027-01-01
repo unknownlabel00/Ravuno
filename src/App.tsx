@@ -1,5 +1,6 @@
 import React from "react";
 import { useState, useEffect, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Check, Copy, Ruler, Plus, Trash2, ChevronRight, ChevronLeft, Package, TrendingUp, Clock, Image as ImageIcon, X, Loader2, Search, Download, Star, Tag, Receipt, ShoppingBag, Percent, DollarSign, Eye, MessageCircle, Users, Link2 } from "lucide-react";
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { dealPieces } from "./Promo";
@@ -5249,18 +5250,25 @@ export default function App() {
         </div>
       )}
 
-      {receiptTxn && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 receipt-overlay" style={{ background: "rgba(23,22,26,0.6)" }} onClick={() => setReceiptTxn(null)}>
+      {receiptTxn && createPortal(
+        // Rendered straight under <body> so the print rules below can hide the whole app
+        // and print only the receipt, sized to the page instead of the 320px on-screen card.
+        <div id="receipt-portal" className="fixed inset-0 z-50 flex items-center justify-center p-4 receipt-overlay" style={{ background: "rgba(23,22,26,0.6)" }} onClick={() => setReceiptTxn(null)}>
           <style>{`
             @media print {
-              body * { visibility: hidden; }
-              #print-receipt, #print-receipt * { visibility: visible; }
-              #print-receipt { position: fixed; top: 0; left: 0; width: 100%; padding: 0; margin: 0; }
-              .receipt-overlay { position: static !important; background: none !important; padding: 0 !important; }
+              @page { margin: 12mm; }
+              /* Tailwind sizes are in rem, so a bigger root font scales the whole receipt up to fill the page width */
+              html { font-size: 26px !important; }
+              html, body { background: #FFFFFF !important; height: auto !important; overflow: visible !important; }
+              body > *:not(#receipt-portal) { display: none !important; }
+              #receipt-portal { position: static !important; display: block !important; background: none !important; padding: 0 !important; }
+              #receipt-portal .receipt-card { max-width: none !important; width: 100% !important; border: none !important; border-radius: 0 !important; }
+              #print-receipt { padding: 0 !important; }
+              #print-receipt * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
               .no-print { display: none !important; }
             }
           `}</style>
-          <div className="w-full max-w-xs rounded-xl border overflow-hidden" style={{ background: "#FFFFFF", borderColor: "#2A2A2F" }} onClick={(e) => e.stopPropagation()}>
+          <div className="receipt-card w-full max-w-xs rounded-xl border overflow-hidden" style={{ background: "#FFFFFF", borderColor: "#2A2A2F" }} onClick={(e) => e.stopPropagation()}>
             <div id="print-receipt" className="p-6" style={{ fontFamily: "'IBM Plex Mono', monospace", color: "#17161A" }}>
               {logoUrl ? (
                 <img src={logoUrl} alt="" className="mx-auto mb-2 h-12 object-contain" style={{ filter: "grayscale(100%)" }} />
@@ -5310,7 +5318,8 @@ export default function App() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {lightbox && (
