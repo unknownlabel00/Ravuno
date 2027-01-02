@@ -6,8 +6,10 @@ import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, L
 import { dealPieces } from "./Promo";
 import { SendPaymentButton, paymentText } from "./SendPayment";
 import { CodeForm, CodeScreen, TwoStepSettings, pendingFactor } from "./TwoStep";
+import { shareReceiptPdf } from "./ReceiptPdf";
+import { BulkLinkBar, CostChangesList, PurchaseCosting, PurchasePicker, RealProfitCard } from "./CostTools";
 import { CrossListKit, DelistNote, KIT_PLATFORMS, PlatformBadges, PlatformTicks, expectedPlatforms, isListedOn, stillUpOn, withPlatform } from "./CrossListKit";
-import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, Lightbox, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
+import { APPAREL_BOTTOM_TYPES, CATEGORY_DEFS, FIT_LABELS, Lightbox, autoFit, fitOf, fitTag, SESSION_KEY, SHOP_CATEGORIES, SMALL_PHOTO_SIZE, SMALL_PHOTO_SUFFIX, SUPABASE_ANON_KEY, SUPABASE_URL, apiRequest, apparelMeasureParts, applySale, authRequest, checkoutIsOpen, computeSuggestedSize, fmtRM, fmtWhen, formatPhone, getApparelSubcategory, getDisplaySize, getFilledAttrLines, isReserved, loadStoredSession, normalizeItemType, normalizePhone, orderLabel, productTitle, rm, rowToCollection, rowToItem, rowToTag, ruleText, saleFor, shippingNote, shopCategoryLabel, shopCategoryOf, shopKey, signInRequest, signOutRequest, tagMatchRank, tagNorm, timeLeft, updatePasswordRequest } from "./shared";
 
 // RAVUNO Vault Ledger tokens — bg: #0B0B0C  surface: #17171A  hairline: #2A2A2F  brass: #C9A567  ivory: #F2F0EA  muted: #8C8A85
 // border: #2A2A2F  accent: #C9A567  destructive: #C9695E
@@ -106,6 +108,7 @@ function rowToPurchase(row) {
     id: row.id, cost: row.cost ?? "", place: row.place || "",
     photo: row.photo || "", receiptPhoto: row.receipt_photo || "",
     purchasedOn: row.purchased_on, createdAt: row.created_at,
+    pieces: row.pieces ?? "", parcelRm: row.parcel_rm ?? "", forPurchaseId: row.for_purchase_id || null,
   };
 }
 
@@ -114,6 +117,8 @@ function purchaseToRow(p, userId) {
     user_id: userId, cost: p.cost === "" ? null : p.cost, place: p.place || null,
     photo: p.photo || null, receipt_photo: p.receiptPhoto || null,
     purchased_on: p.purchasedOn || new Date().toISOString().slice(0, 10),
+    pieces: p.pieces === "" || p.pieces == null ? null : Math.round(Number(p.pieces)) || null,
+    parcel_rm: p.parcelRm === "" || p.parcelRm == null ? null : Number(p.parcelRm),
   };
 }
 
@@ -633,11 +638,13 @@ function buildApparelTemplates(p) {
   const measureLine = measureParts.join(" | ") || "[measurements]";
   const measureBullets = measureParts.map((m) => `• ${m}`).join("\n") || "• [measurements]";
   const condLine = p.colourCondition ? `${p.condition || "?"}/10 (Colour ${p.colourCondition}/10)` : `${p.condition || "?"}/10`;
+  const fit = fitTag(p); // "Crop" / "Boxy" / "" (regular fits get no line)
+  const fitLine = fit ? `\nFit: ${fit}` : "";
 
   const carousell = `${title} — Size ${size || "[Size]"}
 
 Condition: ${condLine}
-${measureLine}
+${measureLine}${fitLine}
 Remark: ${p.remark || "[key detail]"}
 
 Shipping Semenanjung RM7.50 | Sabah Sarawak RM15
@@ -648,7 +655,7 @@ Thanks for checking out my shop!`;
   const threads = `${title}
 
 Condition: ${condLine}
-${measureLine}
+${measureLine}${fitLine}
 Remark: ${p.remark || "[key detail]"}
 
 Price: RM${p.price || "?"}
@@ -674,7 +681,7 @@ Feel free to ask any questions — I reply fast 😊
 
 📏 Size & Measurements
 
-• Size: ${size || "[Size]"}
+• Size: ${size || "[Size]"}${fit ? `\n• Fit: ${fit}` : ""}
 ${measureBullets}
 
 ⚠️ Please compare the measurements with your own garments to ensure proper fit.
@@ -703,7 +710,7 @@ ${measureBullets}
 Thank you very much for viewing this item 🙏`;
 
   const depop = `${p.itemType || "item"} by ${p.brand || "brand"} 🧵
-size ${size || "?"} · condition ${condLine}
+size ${size || "?"}${fit ? ` · ${fit.toLowerCase()} fit` : ""} · condition ${condLine}
 ${p.remark ? p.remark + " " : ""}💌 bundle for a deal, ships worldwide`;
 
   const shopee = `${title} — Size ${size || "[Size]"}
@@ -719,7 +726,7 @@ Feel free to message me if you have any questions. I'll reply as soon as possibl
 
 👕 Item: ${p.itemType || "[Hoodie / Sweatshirt / Pants / etc.]"}
 🏷️ Brand: ${p.brand || "[Brand Name]"}
-📌 Size on Tag: ${size || "[Size]"}
+📌 Size on Tag: ${size || "[Size]"}${fit ? `\n✂️ Fit: ${fit}` : ""}
 🎨 Colour: ${p.colour || "[Colour]"}
 ⭐ Condition: ${condLine}
 
@@ -827,7 +834,7 @@ function renderCustomTemplate(str, p) {
   const tokens = {
     title: productTitle(p), brand: p.brand || "", category: CATEGORY_LABELS[p.category] || "",
     condition: `${p.condition || "?"}/10`, colour: p.colour || "", colourCondition: p.colourCondition || "", remark: p.remark || "",
-    price: p.price || "", sku: p.sku || "", size: getDisplaySize(p), measurements: getMeasurementsString(p),
+    price: p.price || "", sku: p.sku || "", size: getDisplaySize(p), measurements: getMeasurementsString(p), fit: fitTag(p),
     chest: a.chest || "", length: a.length || "", waist: a.waist || "", frontRise: a.frontRise || "",
     thigh: a.thigh || "", shoulder: a.shoulder || "", sleeve: a.sleeve || "", legOpening: a.legOpening || "",
   };
@@ -2169,7 +2176,9 @@ function ApparelFields({ form, setForm }) {
   const sub = getApparelSubcategory(form.itemType);
   const a = form.attributes;
   const suggested = computeSuggestedSize(a, sub);
-  const sizeFlag = sub === "top" ? estimateSizeFlag(a.chest, a.length) : null;
+  const auto = sub === "top" ? autoFit(a, form.itemType, "apparel") : null;
+  // the fit picker takes over from the old "possibly cropped" warning once both measurements are in
+  const sizeFlag = sub === "top" && !auto ? estimateSizeFlag(a.chest, a.length) : null;
 
   function handleItemTypeChange(e) {
     const nextType = e.target.value;
@@ -2202,6 +2211,7 @@ function ApparelFields({ form, setForm }) {
             <Field label="Shoulder (in)" value={a.shoulder || ""} onChange={(e) => setAttr("shoulder", e.target.value)} placeholder="optional" type="number" />
             <Field label="Sleeve (in)" value={a.sleeve || ""} onChange={(e) => setAttr("sleeve", e.target.value)} placeholder="optional" type="number" />
           </div>
+          <FitPicker value={a.fit || ""} auto={auto} onChange={(v) => setAttr("fit", v)} />
         </>
       ) : (
         <>
@@ -2224,6 +2234,37 @@ function ApparelFields({ form, setForm }) {
       )}
     </>
   );
+}
+
+// Fit: Auto uses chest vs length; tapping Crop / Boxy / Regular saves your own pick for this item
+function FitPicker({ value, auto, onChange }) {
+  const opts = [{ id: "", label: auto ? `Auto: ${FIT_LABELS[auto]}` : "Auto" }, { id: "crop", label: "Crop" }, { id: "boxy", label: "Boxy" }, { id: "regular", label: "Regular" }];
+  return (
+    <div data-fit-picker="">
+      <p className="text-[11px] font-medium mb-1.5" style={{ color: "#8C8A85" }}>Fit</p>
+      <div className="flex gap-1.5 flex-wrap">
+        {opts.map((o) => {
+          const on = (value || "") === o.id;
+          return (
+            <button key={o.id || "auto"} type="button" data-fit-option={o.id || "auto"} aria-pressed={on} onClick={() => onChange(o.id)}
+              className="px-3 py-2 rounded-lg text-xs font-medium border" style={{ borderColor: on ? "#C9A567" : "#2A2A2F", background: on ? "#2A2418" : "transparent", color: on ? "#C9A567" : "#F2F0EA" }}>
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-[11px] mt-1.5" style={{ color: "#75726C" }}>
+        {auto ? "Auto goes by chest vs length. Crop and Boxy show as a tag and go in the listing text." : "Add chest and length to work out the fit, or pick one."}
+      </p>
+    </div>
+  );
+}
+
+// small tag for lists: only Crop and Boxy get one
+function FitChip({ item }) {
+  const t = fitTag(item);
+  if (!t) return null;
+  return <span data-fit-chip="" className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded" style={{ background: "#2A2418", color: "#C9A567", border: "1px solid #4A3F28" }}>{t}</span>;
 }
 
 function DynamicAttributeFields({ defs, values, onChange }) {
@@ -2904,7 +2945,7 @@ const emptyForm = {
   title: "", titleTouched: false,
   category: "", itemType: "",
   brand: "", condition: "", colour: "", colourCondition: "", remark: "", pattern: "", cost: "", price: "", sku: "", skuAuto: true,
-  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false, listedPlatforms: {},
+  photos: [], attributes: {}, customAttributes: [], showOnStorefront: false, listedPlatforms: {}, purchaseId: "",
 };
 
 export default function App() {
@@ -2928,6 +2969,9 @@ export default function App() {
   const [customTemplates, setCustomTemplates] = useState({});
   const [templatesSaving, setTemplatesSaving] = useState(false);
   const [receiptTxn, setReceiptTxn] = useState(null);
+  const [receiptMsg, setReceiptMsg] = useState("");
+  const [bulkLinkPick, setBulkLinkPick] = useState("");
+  const [bulkLinkMsg, setBulkLinkMsg] = useState("");
   const [logoUrl, setLogoUrl] = useState(null);
   const [purchases, setPurchases] = useState([]);
   const [customers, setCustomers] = useState([]);
@@ -2941,7 +2985,7 @@ export default function App() {
   const [orderPrivate, setOrderPrivate] = useState({});
   const [shopSettings, setShopSettings] = useState(null);
   const [checkoutOpenAdmin, setCheckoutOpenAdmin] = useState(false);
-  const [purchaseForm, setPurchaseForm] = useState({ cost: "", place: "", photo: "", receiptPhoto: "", purchasedOn: new Date().toISOString().slice(0, 10) });
+  const [purchaseForm, setPurchaseForm] = useState({ cost: "", place: "", photo: "", receiptPhoto: "", pieces: "", parcelRm: "", purchasedOn: new Date().toISOString().slice(0, 10) });
   const [purchaseSaving, setPurchaseSaving] = useState(false);
   const [purchasePeriod, setPurchasePeriod] = useState(() => { const d = new Date(); return { month: d.getMonth(), year: d.getFullYear() }; });
   const [purchaseDetailId, setPurchaseDetailId] = useState(null);
@@ -3259,14 +3303,28 @@ export default function App() {
           attributes: draft.attributes || {}, custom_attributes: draft.customAttributes || [], photos: uploadedPhotos,
           show_on_storefront: draft.showOnStorefront ?? false,
         };
-        const [updated] = await apiRequest(`/items?id=eq.${editingId}`, { method: "PATCH", body: JSON.stringify(editRow) }, session, updateSession);
+        // a cost that comes from a purchase is set by the purchase, not typed
+        if (draft.purchaseId && draft.linkedBefore) delete editRow.cost;
+        let [updated] = await apiRequest(`/items?id=eq.${editingId}`, { method: "PATCH", body: JSON.stringify(editRow) }, session, updateSession);
+        if ((draft.purchaseId || "") !== (draft.linkedBefore || "")) {
+          const rpc = draft.purchaseId ? "link_items_to_purchase" : "unlink_items";
+          const body = draft.purchaseId ? { p_purchase: draft.purchaseId, p_items: [editingId] } : { p_items: [editingId] };
+          const rows = await apiRequest(`/rpc/${rpc}`, { method: "POST", body: JSON.stringify(body) }, session, updateSession);
+          if (rows && rows[0]) updated = rows[0];
+        }
         const updatedItem = rowToItem(updated);
         setItems((prev) => prev.map((i) => (i.id === editingId ? updatedItem : i)));
         setActiveId(updatedItem.id);
         setEditingId(null);
       } else {
         const row = itemToRow({ ...draft, photos: uploadedPhotos }, session.user.id);
-        const [inserted] = await apiRequest("/items", { method: "POST", body: JSON.stringify(row) }, session, updateSession);
+        let [inserted] = await apiRequest("/items", { method: "POST", body: JSON.stringify(row) }, session, updateSession);
+        if (draft.purchaseId) {
+          try {
+            const rows = await apiRequest("/rpc/link_items_to_purchase", { method: "POST", body: JSON.stringify({ p_purchase: draft.purchaseId, p_items: [inserted.id] }) }, session, updateSession);
+            if (rows && rows[0]) inserted = rows[0];
+          } catch (err) { window.alert("The item is saved, but it couldn't be linked to the purchase. Link it from Stock Ledger › Select."); }
+        }
         const newItem = rowToItem(inserted);
         setItems((prev) => [newItem, ...prev]);
         setActiveId(newItem.id);
@@ -3285,6 +3343,7 @@ export default function App() {
       remark: item.remark || "", pattern: item.pattern || "", cost: item.cost ?? "", price: item.price ?? "", sku: item.sku || "", skuAuto: false,
       photos: item.photos || [], attributes: item.attributes || {}, customAttributes: item.customAttributes || [],
       showOnStorefront: item.showOnStorefront ?? false,
+      purchaseId: item.purchaseId || "", linkedBefore: item.purchaseId || "",
     });
     setEditingId(item.id);
     setTab("crosslist");
@@ -3460,7 +3519,7 @@ export default function App() {
       const row = purchaseToRow({ ...purchaseForm, photo, receiptPhoto }, session.user.id);
       const [inserted] = await apiRequest("/purchases", { method: "POST", body: JSON.stringify(row) }, session, updateSession);
       setPurchases((prev) => [rowToPurchase(inserted), ...prev]);
-      setPurchaseForm({ cost: "", place: "", photo: "", receiptPhoto: "", purchasedOn: new Date().toISOString().slice(0, 10) });
+      setPurchaseForm({ cost: "", place: "", photo: "", receiptPhoto: "", pieces: "", parcelRm: "", purchasedOn: new Date().toISOString().slice(0, 10) });
     } catch (e) {
       setSaveError(true);
     } finally {
@@ -3469,9 +3528,98 @@ export default function App() {
   }
 
   async function removePurchase(id) {
-    setPurchases((prev) => prev.filter((p) => p.id !== id));
-    try { await apiRequest(`/purchases?id=eq.${id}`, { method: "DELETE" }, session, updateSession); }
-    catch (e) { setSaveError(true); }
+    // items whose cost came from this purchase get their old cost back first
+    const linked = items.filter((i) => i.purchaseId === id && i.costLinkedAt).map((i) => i.id);
+    if (linked.length && !window.confirm(`${linked.length} item${linked.length === 1 ? "" : "s"} get their cost from this purchase. Delete it and put their old costs back?`)) return false;
+    try {
+      if (linked.length) await unlinkItems(linked);
+      setPurchases((prev) => prev.filter((p) => p.id !== id).map((p) => (p.forPurchaseId === id ? { ...p, forPurchaseId: null } : p)));
+      await apiRequest(`/purchases?id=eq.${id}`, { method: "DELETE" }, session, updateSession);
+    } catch (e) { setSaveError(true); }
+  }
+
+  // --- cost per piece from purchases ---
+  // cost per piece = (purchase price + parcel + laundry rows linked to it) / pieces; same sum as purchase_piece_cost() in the database
+  function pieceCostOf(p) {
+    if (!p || !(Number(p.pieces) > 0)) return null;
+    const laundry = purchases.filter((l) => l.forPurchaseId === p.id).reduce((sum, l) => sum + Number(l.cost || 0), 0);
+    return Math.round(((Number(p.cost || 0) + Number(p.parcelRm || 0) + laundry) / Number(p.pieces)) * 100) / 100;
+  }
+  const stockBuys = useMemo(() => purchases.filter((p) => Number(p.pieces) > 0), [purchases]);
+  const costChangedItems = useMemo(() => items.filter((i) => i.costLinkedAt), [items]);
+  const [monthlyCosts, setMonthlyCosts] = useState([]);
+  useEffect(() => {
+    if (!session) { setMonthlyCosts([]); return; }
+    apiRequest("/monthly_costs?select=*&order=created_at.asc", { method: "GET" }, session, updateSession).then((rows) => setMonthlyCosts(rows || [])).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.access_token]);
+  async function addMonthlyCost(row) {
+    const [inserted] = await apiRequest("/monthly_costs", { method: "POST", body: JSON.stringify({ ...row, user_id: session.user.id }) }, session, updateSession);
+    setMonthlyCosts((prev) => [...prev, inserted]);
+  }
+  async function removeMonthlyCost(id) {
+    const keep = monthlyCosts;
+    setMonthlyCosts((prev) => prev.filter((c) => c.id !== id));
+    try { await apiRequest(`/monthly_costs?id=eq.${id}`, { method: "DELETE" }, session, updateSession); }
+    catch (e) { setMonthlyCosts(keep); setSaveError(true); }
+  }
+  function mergeItemRows(rows) {
+    if (!rows || !rows.length) return;
+    const byId = new Map(rows.map((r) => [r.id, rowToItem(r)]));
+    setItems((prev) => prev.map((i) => byId.get(i.id) || i));
+  }
+  async function linkItems(purchaseId, ids) {
+    const rows = await apiRequest("/rpc/link_items_to_purchase", { method: "POST", body: JSON.stringify({ p_purchase: purchaseId, p_items: ids }) }, session, updateSession);
+    mergeItemRows(rows);
+    return rows || [];
+  }
+  async function unlinkItems(ids) {
+    const rows = await apiRequest("/rpc/unlink_items", { method: "POST", body: JSON.stringify({ p_items: ids }) }, session, updateSession);
+    mergeItemRows(rows);
+    return rows || [];
+  }
+  async function bulkLink(purchaseId) {
+    if (!purchaseId || bulkSelectedIds.size === 0) return;
+    setBulkUpdating(true); setBulkLinkMsg("");
+    try {
+      const rows = await linkItems(purchaseId, Array.from(bulkSelectedIds));
+      setBulkLinkMsg(`Linked ${rows.length}. Their old costs are kept.`);
+      setBulkSelectedIds(new Set());
+    } catch (e) { setBulkLinkMsg(e.message || "Couldn't link them. Try again."); }
+    finally { setBulkUpdating(false); }
+  }
+  async function bulkUnlink() {
+    const ids = Array.from(bulkSelectedIds).filter((id) => items.find((i) => i.id === id && i.costLinkedAt));
+    if (!ids.length) return;
+    setBulkUpdating(true); setBulkLinkMsg("");
+    try {
+      const rows = await unlinkItems(ids);
+      setBulkLinkMsg(`Unlinked ${rows.length}. Old costs are back.`);
+      setBulkSelectedIds(new Set());
+    } catch (e) { setBulkLinkMsg("Couldn't unlink them. Try again."); }
+    finally { setBulkUpdating(false); }
+  }
+  // pieces, parcel and which laundry rows belong to a stock buy; linked items then get the new cost per piece
+  async function savePurchaseCosting(id, { pieces, parcelRm, laundryIds }) {
+    const patch = {
+      pieces: pieces === "" || pieces == null ? null : Math.round(Number(pieces)) || null,
+      parcel_rm: parcelRm === "" || parcelRm == null ? null : Number(parcelRm),
+    };
+    const [updated] = await apiRequest(`/purchases?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(patch) }, session, updateSession);
+    const was = purchases.filter((p) => p.forPurchaseId === id).map((p) => p.id);
+    const add = laundryIds.filter((x) => !was.includes(x));
+    const drop = was.filter((x) => !laundryIds.includes(x));
+    if (add.length) await apiRequest(`/purchases?id=in.(${add.join(",")})`, { method: "PATCH", body: JSON.stringify({ for_purchase_id: id }) }, session, updateSession);
+    if (drop.length) await apiRequest(`/purchases?id=in.(${drop.join(",")})`, { method: "PATCH", body: JSON.stringify({ for_purchase_id: null }) }, session, updateSession);
+    setPurchases((prev) => prev.map((p) => {
+      if (p.id === id) return rowToPurchase(updated);
+      if (add.includes(p.id)) return { ...p, forPurchaseId: id };
+      if (drop.includes(p.id)) return { ...p, forPurchaseId: null };
+      return p;
+    }));
+    const rows = await apiRequest("/rpc/recost_purchase", { method: "POST", body: JSON.stringify({ p_purchase: id }) }, session, updateSession);
+    mergeItemRows(rows);
+    return (rows || []).length;
   }
 
   // --- POS: search, cart, checkout ---
@@ -3567,6 +3715,7 @@ export default function App() {
       const [insertedTxn] = await apiRequest("/transactions", { method: "POST", body: JSON.stringify(txnRow) }, session, updateSession);
       setItems((prev) => prev.map((i) => (soldIds.includes(i.id) ? { ...i, status: "sold", soldOn } : i)));
       setTxns((prev) => [rowToTxn(insertedTxn), ...prev]);
+      setReceiptMsg("");
       setReceiptTxn({ ...rowToTxn(insertedTxn), invoiceNumber: `INV-${String(txns.length + 1).padStart(4, "0")}`, itemIds: soldIds });
       setCart([]);
       setPostage("");
@@ -4156,9 +4305,13 @@ export default function App() {
                         <ChoiceField label="Pattern" value={form.pattern} onChange={(v) => setForm((f) => ({ ...f, pattern: v }))} options={PATTERN_OPTIONS} />
                         <p className="text-[10px] uppercase tracking-[0.2em]" style={{ color: "#C9A567", fontFamily: "'IBM Plex Mono', monospace" }}>Pricing & stock</p>
                           <div className="grid grid-cols-2 gap-3">
-                          <Field label="Cost (RM)" value={form.cost} onChange={set("cost")} placeholder="15" type="number" />
+                          {form.purchaseId
+                            ? <ReadOnlyField label="Cost (RM)" value={pieceCostOf(purchases.find((p) => p.id === form.purchaseId)) ?? ""} placeholder="from purchase" />
+                            : <Field label="Cost (RM)" value={form.cost} onChange={set("cost")} placeholder="15" type="number" />}
                           <Field label="Price (RM)" value={form.price} onChange={set("price")} placeholder="45" type="number" />
                         </div>
+                        <PurchasePicker value={form.purchaseId} buys={stockBuys} allPurchases={purchases} pieceCostOf={pieceCostOf} onChange={(v) => setForm((f) => ({ ...f, purchaseId: v }))}
+                          note={form.purchaseId ? (form.linkedBefore ? "Cost comes from this purchase. Pick None to put back the cost it had before." : "Cost will be this purchase's cost per piece. Your typed cost is kept, in case you unlink it later.") : ""} />
                         <div className="grid grid-cols-2 gap-3" data-sku-boxes="">
                           <Field label={editingId ? "SKU number" : `SKU number (next: ${nextSkuNo})`} value={splitSku(form.sku).num} placeholder={String(nextSkuNo)}
                             onChange={(e) => { const v = e.target.value; setForm((f) => ({ ...f, sku: joinSku(v, splitSku(f.sku).suffix), skuAuto: false })); }} />
@@ -4332,7 +4485,7 @@ export default function App() {
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
                   <h2 className="text-base font-semibold" style={{ color: "#F2F0EA", fontFamily: "'Fraunces', serif" }}>Stock Items</h2>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <button onClick={() => { setBulkSelectMode((v) => !v); setBulkSelectedIds(new Set()); }}
+                    <button onClick={() => { setBulkSelectMode((v) => !v); setBulkSelectedIds(new Set()); setBulkLinkMsg(""); setBulkLinkPick(""); }}
                       className="text-xs font-semibold px-3 py-2 rounded-lg border"
                       style={{ borderColor: bulkSelectMode ? "#C9A567" : "#2A2A2F", color: bulkSelectMode ? "#C9A567" : "#F2F0EA" }}>
                       {bulkSelectMode ? "Cancel" : "Select"}
@@ -4426,6 +4579,9 @@ export default function App() {
                         Hide from Storefront
                       </button>
                     </div>
+                    <BulkLinkBar buys={stockBuys} pieceCostOf={pieceCostOf} pick={bulkLinkPick} setPick={setBulkLinkPick}
+                      count={bulkSelectedIds.size} linkedCount={items.filter((i) => bulkSelectedIds.has(i.id) && i.costLinkedAt).length}
+                      busy={bulkUpdating} onLink={bulkLink} onUnlink={bulkUnlink} msg={bulkLinkMsg} />
                   </div>
                 )}
 
@@ -4466,7 +4622,7 @@ export default function App() {
                         <div className="flex-1 min-w-0">
                         <div className="hidden sm:grid items-center gap-2 text-sm" style={{ gridTemplateColumns: "1fr 1.6fr 1.1fr 1.1fr 0.7fr 0.7fr 0.8fr" }}>
                           <span className="truncate" style={{ fontFamily: "'IBM Plex Mono', monospace" }}>{i.sku || "-"}{skuDupIds.has(i.id) && <span title="Same SKU number as another item" style={{ color: "#C9A567" }}> ⚠</span>}{isReserved(i) && <span data-held-tag="" title="Held for a customer order" style={{ color: "#C9A567" }}> · Reserved</span>}</span>
-                          <span className="truncate font-medium flex items-center gap-2 min-w-0"><span className="truncate">{productTitle(i)}</span><PlatformBadges item={i} onToggle={bulkSelectMode ? null : setItemPlatform} /></span>
+                          <span className="truncate font-medium flex items-center gap-2 min-w-0"><span className="truncate">{productTitle(i)}</span><FitChip item={i} /><PlatformBadges item={i} onToggle={bulkSelectMode ? null : setItemPlatform} /></span>
                           <span className="truncate">{CATEGORY_LABELS[i.category] || "-"}</span>
                           <span className="truncate">{i.itemType || "-"}</span>
                           <span style={{ fontFamily: "'IBM Plex Mono', monospace" }}>RM{i.cost || 0}</span>
@@ -4490,7 +4646,7 @@ export default function App() {
                             <p className="text-xs" style={{ color: "#8C8A85", fontFamily: "'IBM Plex Mono', monospace" }}>
                               {i.sku || "-"}{skuDupIds.has(i.id) ? " ⚠" : ""}{isReserved(i) ? " · Reserved" : ""} · {CATEGORY_LABELS[i.category] || "-"} · RM{i.price || 0}
                             </p>
-                            <div className="mt-1"><PlatformBadges item={i} onToggle={bulkSelectMode ? null : setItemPlatform} /></div>
+                            <div className="mt-1 flex items-center gap-1.5 flex-wrap"><FitChip item={i} /><PlatformBadges item={i} onToggle={bulkSelectMode ? null : setItemPlatform} /></div>
                           </div>
                           <span className="text-xs font-semibold px-2 py-0.5 rounded-full shrink-0"
                             style={{ background: i.status === "sold" ? "#1C2420" : "#241F13", color: i.status === "sold" ? "#8C8A85" : "#F2F0EA", fontFamily: "'IBM Plex Mono', monospace" }}>
@@ -4760,6 +4916,19 @@ export default function App() {
                     <input type="number" value={purchaseForm.cost} onChange={(e) => setPurchaseForm((p) => ({ ...p, cost: e.target.value }))} placeholder="15"
                       className="w-full px-3 py-2 rounded-lg border text-sm outline-none" style={{ borderColor: "#2A2A2F", background: "#0B0B0C", color: "#F2F0EA" }} />
                   </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <label className="block">
+                      <span className="block text-[10px] mb-1 uppercase tracking-wide" style={{ color: "#75726C" }}>Pieces (optional)</span>
+                      <input type="number" inputMode="numeric" value={purchaseForm.pieces} onChange={(e) => setPurchaseForm((p) => ({ ...p, pieces: e.target.value }))} placeholder="175"
+                        className="w-full px-3 py-2 rounded-lg border text-sm outline-none" style={{ borderColor: "#2A2A2F", background: "#0B0B0C", color: "#F2F0EA" }} />
+                    </label>
+                    <label className="block">
+                      <span className="block text-[10px] mb-1 uppercase tracking-wide" style={{ color: "#75726C" }}>Parcel RM (optional)</span>
+                      <input type="number" inputMode="decimal" value={purchaseForm.parcelRm} onChange={(e) => setPurchaseForm((p) => ({ ...p, parcelRm: e.target.value }))} placeholder="0"
+                        className="w-full px-3 py-2 rounded-lg border text-sm outline-none" style={{ borderColor: "#2A2A2F", background: "#0B0B0C", color: "#F2F0EA" }} />
+                    </label>
+                  </div>
+                  <p className="text-[11px] -mt-1" style={{ color: "#75726C" }}>Pieces lets you pick this buy on items, so each gets (price + parcel + laundry) ÷ pieces as its cost.</p>
                   <label className="block">
                     <span className="block text-[10px] mb-1 uppercase tracking-wide" style={{ color: "#75726C" }}>Bought at</span>
                     <input value={purchaseForm.place} onChange={(e) => setPurchaseForm((p) => ({ ...p, place: e.target.value }))} placeholder="Pasar malam"
@@ -4811,7 +4980,10 @@ export default function App() {
                         {p.photo ? <img src={p.photo} alt="" className="w-10 h-10 rounded-lg object-cover shrink-0" /> : <div className="w-10 h-10 rounded-lg shrink-0" style={{ background: "#0B0B0C" }} />}
                         <div className="min-w-0">
                           <p className="text-sm font-medium truncate" style={{ color: "#F2F0EA" }}>{p.place || "Purchase"}</p>
-                          <p className="text-xs truncate" style={{ color: "#75726C" }}>{new Date(p.purchasedOn).toLocaleDateString()}</p>
+                          <p className="text-xs truncate" style={{ color: "#75726C" }}>{new Date(p.purchasedOn).toLocaleDateString()}
+                            {Number(p.pieces) > 0 && <span style={{ color: "#C9A567" }}> · {p.pieces} pcs · RM{pieceCostOf(p)}/pc</span>}
+                            {p.forPurchaseId && <span> · laundry for {(purchases.find((x) => x.id === p.forPurchaseId) || {}).place || "a buy"}</span>}
+                          </p>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -4825,11 +4997,18 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              <div data-finance-cost-list="" className="rounded-xl border p-5" style={{ background: "#17171A", borderColor: "#2A2A2F" }}>
+                <h2 className="text-base font-semibold mb-1" style={{ color: "#F2F0EA", fontFamily: "'Fraunces', serif" }}>Cost changes (for finance)</h2>
+                <p className="text-xs mb-3" style={{ color: "#8C8A85" }}>Items whose cost now comes from a purchase. Before = the cost they had until they were linked.</p>
+                <CostChangesList items={costChangedItems} purchases={purchases} />
+              </div>
             </div>
           )}
 
           {tab === "sales" && (
             <div className="space-y-6">
+              <RealProfitCard txns={txns} monthlyCosts={monthlyCosts} postageMath={postageMath} onAdd={addMonthlyCost} onRemove={removeMonthlyCost} />
               {invoicedTxns.length === 0 ? (
                 <div className="rounded-xl border p-10 text-center" style={{ background: "#17171A", borderColor: "#2A2A2F" }}>
                   <Receipt size={28} className="mx-auto mb-3" style={{ color: "#75726C" }} />
@@ -5037,6 +5216,7 @@ export default function App() {
                   return (
                     <>
                       <DetailRow label="Size" value={a.size || suggested || "—"} />
+                      {fitOf(detailItem) && <DetailRow label="Fit" value={`${FIT_LABELS[fitOf(detailItem).fit]}${fitOf(detailItem).manual ? "" : " (auto)"}`} />}
                       {apparelMeasureParts(a, sub).map((line) => {
                         const [label, value] = line.split(": ");
                         return <DetailRow key={label} label={label} value={value} />;
@@ -5054,7 +5234,8 @@ export default function App() {
 
               <DetailRow label="Condition" value={detailItem.condition ? `${detailItem.condition}/10` : "—"} />
               <DetailRow label="Remark" value={detailItem.remark || "—"} />
-              <DetailRow label="Cost" value={`RM${detailItem.cost || 0}`} />
+              <DetailRow label={detailItem.costLinkedAt ? "Cost (from purchase)" : "Cost"} value={`RM${detailItem.cost || 0}`} />
+              {detailItem.costLinkedAt && <DetailRow label="Cost before" value={detailItem.costBeforeLink == null ? "blank" : `RM${detailItem.costBeforeLink}`} />}
               <DetailRow label="Price" value={`RM${detailItem.price || 0}`} />
               <DetailRow label="SKU" value={detailItem.sku || "—"} />
               <DetailRow label="Date added" value={detailItem.addedOn || "—"} />
@@ -5143,6 +5324,11 @@ export default function App() {
               {selectedInvoice.postage > 0 && <DetailRow label="Customer paid" value={`RM${Math.round((Number(selectedInvoice.total) + (selectedInvoice.postageBy === "me" ? 0 : Number(selectedInvoice.postage)) + Number(selectedInvoice.extraPaid || 0)) * 100) / 100}`} />}
               {Number(selectedInvoice.extraPaid || 0) > 0 && <DetailRow label="Extra received (profit)" value={`RM${selectedInvoice.extraPaid}`} />}
             </dl>
+
+            <button data-action="open-receipt" onClick={() => { setReceiptMsg(""); setReceiptTxn(selectedInvoice); }}
+              className="mt-4 w-full py-2.5 rounded-lg text-sm font-semibold border flex items-center justify-center gap-2" style={{ borderColor: "#C9A567", color: "#C9A567" }}>
+              <Receipt size={15} /> Receipt
+            </button>
 
             <div data-ship-section="" className="mt-5 pt-4 border-t" style={{ borderColor: "#2A2A2F" }}>
               <p className="text-[10px] uppercase tracking-wide mb-2" style={{ color: "#75726C" }}>Customer & shipping</p>
@@ -5240,9 +5426,12 @@ export default function App() {
               <DetailRow label="Cost" value={`RM${purchaseDetail.cost}`} />
               <DetailRow label="Bought at" value={purchaseDetail.place || "—"} />
               <DetailRow label="Date" value={new Date(purchaseDetail.purchasedOn).toLocaleDateString()} />
+              {purchaseDetail.forPurchaseId && <DetailRow label="Laundry for" value={(purchases.find((x) => x.id === purchaseDetail.forPurchaseId) || {}).place || "—"} />}
             </dl>
 
-            <button onClick={() => { removePurchase(purchaseDetail.id); setPurchaseDetailId(null); }}
+            {!purchaseDetail.forPurchaseId && <PurchaseCosting key={purchaseDetail.id} purchase={purchaseDetail} purchases={purchases} items={items} onSave={savePurchaseCosting} />}
+
+            <button onClick={async () => { if ((await removePurchase(purchaseDetail.id)) !== false) setPurchaseDetailId(null); }}
               className="mt-5 w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-sm font-semibold border" style={{ borderColor: "#2A2A2F", color: "#C9695E" }}>
               <Trash2 size={14} /> Delete purchase
             </button>
@@ -5308,15 +5497,20 @@ export default function App() {
               </div>
             )}
             <div className="no-print flex gap-2 p-4 border-t" style={{ borderColor: "#EDEAE2" }}>
-              <button onClick={() => window.print()}
+              <button data-action="share-receipt-pdf" onClick={async () => { const r = await shareReceiptPdf(receiptTxn, storefront && storefront.name); setReceiptMsg(r === "downloaded" ? "PDF saved to your downloads." : r === "shared" ? "PDF shared." : ""); }}
                 className="flex-1 py-2.5 rounded-lg text-sm font-semibold" style={{ background: "#C9A567", color: "#0B0B0C" }}>
-                Print / Save as PDF
+                Share PDF
+              </button>
+              <button onClick={() => window.print()}
+                className="px-3 py-2.5 rounded-lg text-sm font-medium border" style={{ borderColor: "#E4E1D9", color: "#17161A" }}>
+                Print
               </button>
               <button onClick={() => setReceiptTxn(null)}
                 className="px-4 py-2.5 rounded-lg text-sm font-medium border" style={{ borderColor: "#E4E1D9", color: "#17161A" }}>
                 Done
               </button>
             </div>
+            {receiptMsg && <p data-receipt-msg="" role="status" className="no-print text-[11px] px-4 pb-3 -mt-2" style={{ color: "#75726C" }}>✓ {receiptMsg}</p>}
           </div>
         </div>,
         document.body

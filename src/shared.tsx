@@ -112,6 +112,7 @@ export function rowToItem(row) {
     featured: row.featured ?? false,
     sale: row.sale || null, reservedUntil: row.reserved_until || null, reservedOrder: row.reserved_order || null,
     listedPlatforms: row.listed_platforms || {},
+    purchaseId: row.purchase_id || null, costBeforeLink: row.cost_before_link ?? null, costLinkedAt: row.cost_linked_at || null,
   };
 }
 
@@ -304,6 +305,39 @@ export function apparelMeasureParts(a, sub) {
     : [["Chest", a.chest], ["Length", a.length], ["Shoulder", a.shoulder], ["Sleeve", a.sleeve]];
   return parts.filter(([, v]) => v).map(([label, v]) => `${label}: ${v}"`);
 }
+
+// FIT-LOGIC-START
+// Fit from the two flat measurements of a top (length vs armpit-to-armpit chest), picked from the shop's own stock (Jan 2027):
+//   Crop  = length 24" or less AND length no more than the chest (ratio <= 1.00)
+//   Boxy  = any other top with length at most 1.10 x chest (wide and short)
+//   Regular = everything longer than that (no chip)
+// A manual pick saved in attributes.fit ("crop" | "boxy" | "regular") wins over the worked-out one.
+export const FIT_LABELS = { crop: "Crop", boxy: "Boxy", regular: "Regular" };
+export function autoFit(a, itemType, category) {
+  if (category && category !== "apparel") return null;
+  if (getApparelSubcategory(itemType) !== "top") return null;
+  const num = (v) => parseFloat(String(v ?? "").replace(/[^0-9.]/g, ""));
+  const c = num(a && a.chest), l = num(a && a.length);
+  if (!(c > 0) || !(l > 0)) return null;
+  const r = l / c;
+  if (l <= 24 && r <= 1.0) return "crop";
+  if (r <= 1.1) return "boxy";
+  return "regular";
+}
+// { fit, manual } or null. fit is "crop" | "boxy" | "regular"
+export function fitOf(p) {
+  if (!p || p.category !== "apparel" || getApparelSubcategory(p.itemType) !== "top") return null;
+  const a = p.attributes || {};
+  if (FIT_LABELS[a.fit]) return { fit: a.fit, manual: true };
+  const f = autoFit(a, p.itemType, p.category);
+  return f ? { fit: f, manual: false } : null;
+}
+// the word to show on a chip or in a listing: only Crop and Boxy get one
+export function fitTag(p) {
+  const f = fitOf(p);
+  return f && f.fit !== "regular" ? FIT_LABELS[f.fit] : "";
+}
+// FIT-LOGIC-END
 
 // tokens available to a custom template: {title} {brand} {category} {condition} {colour} {remark} {price} {sku} {size} {measurements}
 export function getDisplaySize(p) {
